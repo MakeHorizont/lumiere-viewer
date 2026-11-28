@@ -259,6 +259,11 @@ class ImageCanvas(QWidget):
 
         pw = self._pixmap.width()
         ph = self._pixmap.height()
+        # Subtle Picasa drop-shadow behind the centered photo
+        painter.fillRect(
+            QRectF(-pw / 2.0 + 4 / self._zoom, -ph / 2.0 + 6 / self._zoom, pw, ph),
+            QColor(0, 0, 0, 110),
+        )
         painter.drawPixmap(QPointF(-pw / 2.0, -ph / 2.0), self._pixmap)
         painter.restore()
 

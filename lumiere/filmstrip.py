@@ -162,10 +162,13 @@ class FilmstripWidget(QWidget):
             painter.restore()
 
             if is_cur:
-                painter.setPen(QPen(QColor("#38bdf8"), 2.5))
+                painter.setPen(QPen(QColor("#ffffff"), 2.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
-            elif is_hov:
-                painter.setPen(QPen(QColor(255, 255, 255, 160), 1.5))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
+                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+            else:
+                # Subtle dim overlay on inactive Picasa filmstrip frames
+                painter.fillRect(rect, QColor(0, 0, 0, 85))
+                if is_hov:
+                    painter.setPen(QPen(QColor(255, 255, 255, 190), 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)

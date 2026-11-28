@@ -105,26 +105,42 @@ class LumiereWindow(QMainWindow):
 
         self.setStyleSheet("""
             QPushButton.hudBtn {
-                background-color: rgba(255, 255, 255, 16);
-                color: #f4f4f5;
-                border: 1px solid rgba(255, 255, 255, 24);
-                border-radius: 7px;
-                padding: 4px 9px;
+                background-color: transparent;
+                color: #e4e4e7;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                padding: 3px 7px;
                 font-family: "Segoe UI", sans-serif;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton.hudBtn:hover {
-                background-color: rgba(255, 255, 255, 42);
-                border-color: rgba(255, 255, 255, 70);
+                background-color: rgba(255, 255, 255, 32);
+                border-color: rgba(255, 255, 255, 45);
+                color: #ffffff;
+            }
+            QPushButton.picasaNav {
+                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(88, 92, 102, 210), stop:1 rgba(48, 50, 58, 225));
+                color: #f4f4f5;
+                border: 1px solid rgba(255, 255, 255, 65);
+                border-radius: 11px;
+                padding: 2px 9px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton.picasaNav:hover {
+                background-color: rgba(120, 125, 138, 235);
+                color: #ffffff;
             }
             QPushButton.picasaPlay {
                 background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(255,255,255,235), stop:1 rgba(190,195,205,220));
-                color: #111115;
-                border: 1px solid rgba(255,255,255,240);
-                border-radius: 16px;
-                font-size: 13px;
+                    stop:0 rgba(250, 250, 252, 245), stop:0.55 rgba(210, 214, 222, 238),
+                    stop:1 rgba(165, 170, 180, 235));
+                color: #18181b;
+                border: 1px solid rgba(255, 255, 255, 250);
+                border-radius: 17px;
+                font-size: 14px;
                 font-weight: 700;
             }
             QPushButton.picasaPlay:hover {
@@ -298,14 +314,24 @@ class LumiereWindow(QMainWindow):
             "color: #cbd5e1; font-size: 11px; min-width: 36px; background: transparent;"
         )
         self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._btn_prev = self._make_btn("◀", self.prev_media, "Previous (Left)")
+        self._btn_prev = QPushButton("◀")
+        self._btn_prev.setProperty("class", "picasaNav")
+        self._btn_prev.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_prev.setToolTip("Previous (Left)")
+        self._btn_prev.clicked.connect(self.prev_media)
+
         self._btn_slide = QPushButton("▶")
         self._btn_slide.setProperty("class", "picasaPlay")
-        self._btn_slide.setFixedSize(32, 32)
+        self._btn_slide.setFixedSize(34, 34)
         self._btn_slide.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_slide.setToolTip("Slideshow (S)")
         self._btn_slide.clicked.connect(self.toggle_slideshow)
-        self._btn_next = self._make_btn("▶", self.next_media, "Next (Right)")
+
+        self._btn_next = QPushButton("▶")
+        self._btn_next.setProperty("class", "picasaNav")
+        self._btn_next.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_next.setToolTip("Next (Right)")
+        self._btn_next.clicked.connect(self.next_media)
         self._btn_rotl = self._make_btn(
             "↺", self._canvas.rotate_left, "Rotate Left ([)"
         )
@@ -597,6 +623,7 @@ class LumiereWindow(QMainWindow):
             self._cache.prefetch(neighbors)
 
         self._position_floating()
+        self._reveal_hud(keep_open=is_video(path))
         if self._info_panel.isVisible():
             self._info_panel.set_metadata(extract_metadata(path))
 
