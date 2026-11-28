@@ -43,6 +43,7 @@ from .canvas import ImageCanvas
 from .filmstrip import FilmstripWidget
 from .info_panel import InfoPanel
 from .media_loader import MediaCache, extract_metadata, is_video, scan_media_folder
+from .picasa_hud import PicasaButton
 from .video_player import VideoPlayerWidget
 
 
@@ -293,53 +294,50 @@ class LumiereWindow(QMainWindow):
         ctrl_l.setContentsMargins(10, 6, 10, 6)
         ctrl_l.setSpacing(5)
 
-        # Image controls
+        # Image controls (crisp anti-aliased vector Picasa buttons)
         self._img_grp = QWidget()
         self._img_grp.setStyleSheet("background: transparent;")
         il = QHBoxLayout(self._img_grp)
         il.setContentsMargins(0, 0, 0, 0)
-        il.setSpacing(5)
+        il.setSpacing(4)
 
-        self._btn_zout = self._make_btn(
-            "-", lambda: self._canvas.zoom_by(1 / 1.25), "Zoom Out (-)"
+        self._btn_zout = self._vbtn(
+            "minus", lambda: self._canvas.zoom_by(1 / 1.25), "Zoom Out (-)", width=30
         )
-        self._btn_zin = self._make_btn(
-            "+", lambda: self._canvas.zoom_by(1.25), "Zoom In (+)"
+        self._btn_zin = self._vbtn(
+            "plus", lambda: self._canvas.zoom_by(1.25), "Zoom In (+)", width=30
         )
-        self._btn_11 = self._make_btn(
-            "1:1", self._canvas.zoom_actual, "Actual Size 100% (1)"
+        self._btn_11 = self._vbtn(
+            "text",
+            self._canvas.zoom_actual,
+            "Actual Size 100% (1)",
+            label="1:1",
+            width=34,
         )
         self._lbl_zoom = QLabel("Fit")
         self._lbl_zoom.setStyleSheet(
-            "color: #cbd5e1; font-size: 11px; min-width: 36px; background: transparent;"
+            "color: #cbd5e1; font-size: 11px; min-width: 34px; background: transparent;"
         )
         self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._btn_prev = QPushButton("◀")
-        self._btn_prev.setProperty("class", "picasaNav")
-        self._btn_prev.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_prev.setToolTip("Previous (Left)")
-        self._btn_prev.clicked.connect(self.prev_media)
 
-        self._btn_slide = QPushButton("▶")
-        self._btn_slide.setProperty("class", "picasaPlay")
-        self._btn_slide.setFixedSize(34, 34)
-        self._btn_slide.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_slide.setToolTip("Slideshow (S)")
-        self._btn_slide.clicked.connect(self.toggle_slideshow)
+        self._btn_prev = self._vbtn(
+            "arrow_left", self.prev_media, "Previous (Left)", width=34, height=30
+        )
+        self._btn_slide = self._vbtn(
+            "play_circle", self.toggle_slideshow, "Slideshow (S)", width=38, height=38
+        )
+        self._btn_next = self._vbtn(
+            "arrow_right", self.next_media, "Next (Right)", width=34, height=30
+        )
 
-        self._btn_next = QPushButton("▶")
-        self._btn_next.setProperty("class", "picasaNav")
-        self._btn_next.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_next.setToolTip("Next (Right)")
-        self._btn_next.clicked.connect(self.next_media)
-        self._btn_rotl = self._make_btn(
-            "↺", self._canvas.rotate_left, "Rotate Left ([)"
+        self._btn_rotl = self._vbtn(
+            "rot_left", self._canvas.rotate_left, "Rotate Left ([)", width=32
         )
-        self._btn_rotr = self._make_btn(
-            "↻", self._canvas.rotate_right, "Rotate Right (])"
+        self._btn_rotr = self._vbtn(
+            "rot_right", self._canvas.rotate_right, "Rotate Right (])", width=32
         )
-        self._btn_flip = self._make_btn(
-            "⇄", self._canvas.flip_horizontal, "Flip Horizontal (H)"
+        self._btn_flip = self._vbtn(
+            "flip", self._canvas.flip_horizontal, "Flip Horizontal (H)", width=32
         )
         for w in (
             self._btn_zout,
@@ -360,16 +358,21 @@ class LumiereWindow(QMainWindow):
         self._vid_grp.setStyleSheet("background: transparent;")
         vl = QHBoxLayout(self._vid_grp)
         vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(6)
+        vl.setSpacing(5)
 
-        self._btn_vprev = self._make_btn("◀", self.prev_media, "Previous (Left)")
-        self._btn_play = QPushButton("▶")
-        self._btn_play.setProperty("class", "picasaPlay")
-        self._btn_play.setFixedSize(32, 32)
-        self._btn_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_play.setToolTip("Play / Pause (Space)")
-        self._btn_play.clicked.connect(self._video.toggle_play)
-        self._btn_vnext = self._make_btn("▶", self.next_media, "Next (Right)")
+        self._btn_vprev = self._vbtn(
+            "arrow_left", self.prev_media, "Previous (Left)", width=34, height=30
+        )
+        self._btn_play = self._vbtn(
+            "play_circle",
+            self._video.toggle_play,
+            "Play / Pause (Space)",
+            width=38,
+            height=38,
+        )
+        self._btn_vnext = self._vbtn(
+            "arrow_right", self.next_media, "Next (Right)", width=34, height=30
+        )
         self._lbl_time = QLabel("00:00 / 00:00")
         self._lbl_time.setStyleSheet(
             "color: #e4e4e7; font-size: 11px; min-width: 82px; background: transparent;"
@@ -384,17 +387,27 @@ class LumiereWindow(QMainWindow):
                 f"{_fmt_ms(v)} / {_fmt_ms(self._seek_slider.maximum())}"
             )
         )
-        self._btn_mute = self._make_btn("🔊", self._toggle_mute, "Mute (M)")
+        self._btn_mute = self._vbtn(
+            "text", self._toggle_mute, "Mute (M)", label="Vol", width=34
+        )
         self._vol_slider = QSlider(Qt.Orientation.Horizontal)
         self._vol_slider.setRange(0, 100)
         self._vol_slider.setValue(85)
-        self._vol_slider.setFixedWidth(60)
+        self._vol_slider.setFixedWidth(56)
         self._vol_slider.valueChanged.connect(self._video.set_volume)
-        self._btn_speed = self._make_btn("1x", self._cycle_speed, "Playback Speed")
-        self._btn_snap = self._make_btn(
-            "PNG", self._save_video_frame, "Save Frame via FFmpeg (Ctrl+S)"
+        self._btn_speed = self._vbtn(
+            "text", self._cycle_speed, "Playback Speed", label="1x", width=34
         )
-        self._btn_pip = self._make_btn("PiP", self.toggle_pip, "Picture-in-Picture (P)")
+        self._btn_snap = self._vbtn(
+            "text",
+            self._save_video_frame,
+            "Save Frame via FFmpeg (Ctrl+S)",
+            label="PNG",
+            width=38,
+        )
+        self._btn_pip = self._vbtn(
+            "pip", self.toggle_pip, "Picture-in-Picture (P)", width=32
+        )
         for w in (
             self._btn_vprev,
             self._btn_play,
@@ -414,10 +427,14 @@ class LumiereWindow(QMainWindow):
         self._vid_grp.hide()
 
         # Compact trailing actions
-        self._btn_info = self._make_btn("i", self.toggle_info, "Info / EXIF (I)")
-        self._btn_open = self._make_btn("Open", self._open_dialog, "Open File (Ctrl+O)")
-        self._btn_del = self._make_btn(
-            "🗑", self.delete_current, "Delete to Recycle Bin (Del)"
+        self._btn_info = self._vbtn(
+            "info", self.toggle_info, "Info / EXIF (I)", width=32
+        )
+        self._btn_open = self._vbtn(
+            "folder", self._open_dialog, "Open File (Ctrl+O)", width=32
+        )
+        self._btn_del = self._vbtn(
+            "trash", self.delete_current, "Delete to Recycle Bin (Del)", width=32
         )
         for w in (self._btn_info, self._btn_open, self._btn_del):
             ctrl_l.addWidget(w)
@@ -443,12 +460,16 @@ class LumiereWindow(QMainWindow):
         self._video.installEventFilter(self)
         self._dock.installEventFilter(self)
 
-    def _make_btn(self, text: str, slot, tip: str = "") -> QPushButton:
-        b = QPushButton(text)
-        b.setProperty("class", "hudBtn")
-        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        if tip:
-            b.setToolTip(tip)
+    def _vbtn(
+        self,
+        kind: str,
+        slot,
+        tip: str = "",
+        label: str = "",
+        width: int = 34,
+        height: int = 30,
+    ) -> PicasaButton:
+        b = PicasaButton(kind, tip=tip, text_label=label, width=width, height=height)
         b.clicked.connect(slot)
         return b
 
@@ -670,17 +691,20 @@ class LumiereWindow(QMainWindow):
         self._video.seek(self._seek_slider.value())
 
     def _on_video_state(self, playing: bool) -> None:
-        self._btn_play.setText("⏸" if playing else "▶")
+        self._btn_play.text_label = "pause" if playing else ""
+        self._btn_play.update()
 
     def _toggle_mute(self) -> None:
         muted = self._video.toggle_mute()
-        self._btn_mute.setText("🔇" if muted else "🔊")
+        self._btn_mute.text_label = "Mute" if muted else "Vol"
+        self._btn_mute.update()
 
     def _cycle_speed(self) -> None:
         self._speed_idx = (self._speed_idx + 1) % len(self.SPEEDS)
         rate = self.SPEEDS[self._speed_idx]
         self._video.set_speed(rate)
-        self._btn_speed.setText(f"{rate:g}x")
+        self._btn_speed.text_label = f"{rate:g}x"
+        self._btn_speed.update()
         self._show_toast(f"Speed: {rate:g}x")
 
     def _save_video_frame(self) -> None:
@@ -735,11 +759,13 @@ class LumiereWindow(QMainWindow):
         self._slideshow_active = not self._slideshow_active
         if self._slideshow_active:
             self._slideshow_timer.start()
-            self._btn_slide.setText("⏸")
+            self._btn_slide.text_label = "pause"
+            self._btn_slide.update()
             self._show_toast("Slideshow started (3s)")
         else:
             self._slideshow_timer.stop()
-            self._btn_slide.setText("▶")
+            self._btn_slide.text_label = ""
+            self._btn_slide.update()
             self._show_toast("Slideshow stopped")
 
     def copy_current(self) -> None:

@@ -160,8 +160,9 @@ class ImageCanvas(QWidget):
         ts = self._transformed_size()
         disp_w = ts.width() * self._zoom
         disp_h = ts.height() * self._zoom
-        max_x = max(0.0, (disp_w - self.width()) / 2.0 + 40.0)
-        max_y = max(0.0, (disp_h - self.height()) / 2.0 + 40.0)
+        # Allow free dragging across viewport while keeping at least 60px visible
+        max_x = max(self.width() / 2.0, (disp_w + self.width()) / 2.0 - 60.0)
+        max_y = max(self.height() / 2.0, (disp_h + self.height()) / 2.0 - 60.0)
         self._pan.setX(max(-max_x, min(max_x, self._pan.x())))
         self._pan.setY(max(-max_y, min(max_y, self._pan.y())))
 
@@ -195,24 +196,20 @@ class ImageCanvas(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            ts = self._transformed_size()
             if (
-                ts.width() * self._zoom > self.width()
-                or ts.height() * self._zoom > self.height()
+                self._pixmap
+                and not self._pixmap.isNull()
+                and self._image_screen_rect().contains(event.position())
             ):
+                # Picasa behavior: grab & drag photo anywhere on screen at any zoom
                 self._dragging = True
                 self._drag_last = event.position()
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
                 event.accept()
                 return
-            if (
-                not self._pixmap
-                or self._pixmap.isNull()
-                or not self._image_screen_rect().contains(event.position())
-            ):
-                self.clicked_empty.emit()
-                event.accept()
-                return
+            self.clicked_empty.emit()
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:

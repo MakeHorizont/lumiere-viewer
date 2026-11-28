@@ -110,8 +110,42 @@ class TestLumiereViewer(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(frame_out.exists())
 
-        # Click outside image on empty dark backdrop closes viewer
+        # Switch back to image (index 1) and test free drag at Fit zoom
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+
+        win.go_to_index(1)
+        self.app.processEvents()
         win._canvas.zoom_fit()
+        center = QPointF(win._canvas.width() / 2.0, win._canvas.height() / 2.0)
+        ev_press = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            center,
+            center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        ev_move = QMouseEvent(
+            QMouseEvent.Type.MouseMove,
+            center + QPointF(40, 25),
+            center + QPointF(40, 25),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        ev_rel = QMouseEvent(
+            QMouseEvent.Type.MouseButtonRelease,
+            center + QPointF(40, 25),
+            center + QPointF(40, 25),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        win._canvas.mousePressEvent(ev_press)
+        win._canvas.mouseMoveEvent(ev_move)
+        win._canvas.mouseReleaseEvent(ev_rel)
+        self.assertGreater(win._canvas._pan.x(), 30.0)
         self.assertTrue(bool(win.windowFlags() & win.windowFlags().FramelessWindowHint))
         win.close()
 

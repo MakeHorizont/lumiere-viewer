@@ -1,0 +1,303 @@
+"""Vector-painted, anti-aliased Picasa Photo Viewer HUD buttons (zero pixelation)."""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+)
+from PySide6.QtWidgets import QPushButton, QWidget
+
+
+class PicasaButton(QPushButton):
+    """Crisp anti-aliased vector button matching Picasa Photo Viewer's dark glass style."""
+
+    def __init__(
+        self,
+        kind: str,
+        tip: str = "",
+        text_label: str = "",
+        width: int = 34,
+        height: int = 30,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.kind = kind
+        self.text_label = text_label
+        self._hovered = False
+        self._pressed = False
+        self.setFixedSize(width, height)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if tip:
+            self.setToolTip(tip)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        self._pressed = True
+        self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._pressed = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+
+        if self.kind == "play_circle":
+            self._paint_play_circle(p, r)
+            return
+        if self.kind in ("arrow_left", "arrow_right"):
+            self._paint_transport_arrow(p, r, self.kind == "arrow_right")
+            return
+
+        # Dark glass rounded button
+        grad = QLinearGradient(0, r.top(), 0, r.bottom())
+        if self._pressed:
+            grad.setColorAt(0.0, QColor(28, 30, 36, 240))
+            grad.setColorAt(1.0, QColor(45, 48, 56, 240))
+        elif self._hovered:
+            grad.setColorAt(0.0, QColor(78, 82, 92, 235))
+            grad.setColorAt(1.0, QColor(42, 45, 52, 240))
+        else:
+            grad.setColorAt(0.0, QColor(56, 59, 68, 225))
+            grad.setColorAt(1.0, QColor(28, 30, 36, 235))
+
+        p.setBrush(grad)
+        p.setPen(QPen(QColor(255, 255, 255, 75 if self._hovered else 42), 1.0))
+        p.drawRoundedRect(r, 7.0, 7.0)
+
+        # Subtle top glass highlight
+        hi = QRectF(r.left() + 2, r.top() + 1, r.width() - 4, r.height() * 0.42)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 22 if self._hovered else 14))
+        p.drawRoundedRect(hi, 5.0, 5.0)
+
+        fg = QColor(255, 255, 255, 245 if self._hovered else 215)
+        cx, cy = r.center().x(), r.center().y()
+
+        if self.kind == "text":
+            font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+            p.setFont(font)
+            p.setPen(fg)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.text_label)
+        elif self.kind == "plus":
+            p.setPen(QPen(fg, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy))
+            p.drawLine(QPointF(cx, cy - 4.5), QPointF(cx, cy + 4.5))
+        elif self.kind == "minus":
+            p.setPen(QPen(fg, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy))
+        elif self.kind == "rot_left":
+            self._paint_rotate(p, cx, cy, fg, cw=False)
+        elif self.kind == "rot_right":
+            self._paint_rotate(p, cx, cy, fg, cw=True)
+        elif self.kind == "flip":
+            self._paint_flip(p, cx, cy, fg)
+        elif self.kind == "info":
+            self._paint_info(p, cx, cy, fg)
+        elif self.kind == "trash":
+            self._paint_trash(p, cx, cy, fg)
+        elif self.kind == "folder":
+            self._paint_folder(p, cx, cy, fg)
+        elif self.kind == "pip":
+            self._paint_pip(p, cx, cy, fg)
+
+    def _paint_play_circle(self, p: QPainter, r: QRectF) -> None:
+        d = min(r.width(), r.height()) - 2.0
+        cr = QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d)
+
+        grad = QLinearGradient(0, cr.top(), 0, cr.bottom())
+        if self._pressed:
+            grad.setColorAt(0.0, QColor(185, 190, 200))
+            grad.setColorAt(1.0, QColor(235, 238, 244))
+        elif self._hovered:
+            grad.setColorAt(0.0, QColor(255, 255, 255))
+            grad.setColorAt(0.5, QColor(232, 236, 242))
+            grad.setColorAt(1.0, QColor(185, 190, 200))
+        else:
+            grad.setColorAt(0.0, QColor(246, 248, 252))
+            grad.setColorAt(0.52, QColor(206, 211, 220))
+            grad.setColorAt(1.0, QColor(152, 158, 168))
+
+        p.setBrush(grad)
+        p.setPen(QPen(QColor(255, 255, 255, 235), 1.3))
+        p.drawEllipse(cr)
+
+        cx, cy = cr.center().x(), cr.center().y()
+        if self.text_label == "pause":
+            p.setBrush(QColor(32, 34, 40))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(QRectF(cx - 5.0, cy - 6.0, 3.6, 12.0), 1.0, 1.0)
+            p.drawRoundedRect(QRectF(cx + 1.4, cy - 6.0, 3.6, 12.0), 1.0, 1.0)
+        else:
+            tri = QPolygonF(
+                [
+                    QPointF(cx - 4.0, cy - 6.5),
+                    QPointF(cx + 7.5, cy),
+                    QPointF(cx - 4.0, cy + 6.5),
+                ]
+            )
+            p.setBrush(QColor(32, 34, 40))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawPolygon(tri)
+
+    def _paint_transport_arrow(self, p: QPainter, r: QRectF, right: bool) -> None:
+        grad = QLinearGradient(0, r.top(), 0, r.bottom())
+        if self._hovered:
+            grad.setColorAt(0.0, QColor(150, 155, 166, 240))
+            grad.setColorAt(1.0, QColor(88, 92, 102, 240))
+        else:
+            grad.setColorAt(0.0, QColor(115, 120, 130, 225))
+            grad.setColorAt(1.0, QColor(62, 66, 74, 235))
+
+        p.setBrush(grad)
+        p.setPen(QPen(QColor(255, 255, 255, 90 if self._hovered else 55), 1.0))
+        p.drawRoundedRect(r.adjusted(1, 2, -1, -2), 8.0, 8.0)
+
+        cx, cy = r.center().x(), r.center().y()
+        d = 1.0 if right else -1.0
+        tri = QPolygonF(
+            [
+                QPointF(cx - 3.5 * d, cy - 5.0),
+                QPointF(cx + 4.5 * d, cy),
+                QPointF(cx - 3.5 * d, cy + 5.0),
+            ]
+        )
+        p.setBrush(QColor(250, 250, 252))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(tri)
+
+    def _paint_rotate(
+        self, p: QPainter, cx: float, cy: float, fg: QColor, cw: bool
+    ) -> None:
+        pen = QPen(fg, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        arc_r = 5.5
+        rect = QRectF(cx - arc_r, cy - arc_r, arc_r * 2, arc_r * 2)
+        if cw:
+            p.drawArc(rect, 90 * 16, -260 * 16)
+            ax, ay = (
+                cx + arc_r * math.cos(math.radians(10)),
+                cy - arc_r * math.sin(math.radians(10)),
+            )
+            head = QPolygonF(
+                [
+                    QPointF(ax + 2.5, ay - 1.5),
+                    QPointF(ax - 1.5, ay + 2.8),
+                    QPointF(ax - 3.0, ay - 2.2),
+                ]
+            )
+        else:
+            p.drawArc(rect, 90 * 16, 260 * 16)
+            ax, ay = (
+                cx - arc_r * math.cos(math.radians(10)),
+                cy - arc_r * math.sin(math.radians(10)),
+            )
+            head = QPolygonF(
+                [
+                    QPointF(ax - 2.5, ay - 1.5),
+                    QPointF(ax + 1.5, ay + 2.8),
+                    QPointF(ax + 3.0, ay - 2.2),
+                ]
+            )
+        p.setBrush(fg)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(head)
+
+    def _paint_flip(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        p.setPen(QPen(fg, 1.4))
+        p.drawLine(QPointF(cx, cy - 6), QPointF(cx, cy + 6))
+        p.setBrush(fg)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(
+            QPolygonF(
+                [QPointF(cx - 2, cy - 4), QPointF(cx - 7, cy), QPointF(cx - 2, cy + 4)]
+            )
+        )
+        p.drawPolygon(
+            QPolygonF(
+                [QPointF(cx + 2, cy - 4), QPointF(cx + 7, cy), QPointF(cx + 2, cy + 4)]
+            )
+        )
+
+    def _paint_info(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        p.setPen(QPen(fg, 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), 6.2, 6.2)
+        p.setBrush(fg)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy - 2.8), 1.1, 1.1)
+        p.drawRoundedRect(QRectF(cx - 0.9, cy - 0.6, 1.8, 4.5), 0.7, 0.7)
+
+    def _paint_trash(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        p.setPen(
+            QPen(
+                fg,
+                1.4,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawLine(QPointF(cx - 5.5, cy - 3.5), QPointF(cx + 5.5, cy - 3.5))
+        p.drawLine(QPointF(cx - 2.2, cy - 5.5), QPointF(cx + 2.2, cy - 5.5))
+        path = QPainterPath()
+        path.moveTo(cx - 4.2, cy - 3.5)
+        path.lineTo(cx - 3.4, cy + 5.5)
+        path.lineTo(cx + 3.4, cy + 5.5)
+        path.lineTo(cx + 4.2, cy - 3.5)
+        p.drawPath(path)
+
+    def _paint_folder(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        p.setPen(
+            QPen(
+                fg,
+                1.4,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        path = QPainterPath()
+        path.moveTo(cx - 6, cy - 4)
+        path.lineTo(cx - 1.5, cy - 4)
+        path.lineTo(cx + 0.5, cy - 2)
+        path.lineTo(cx + 6, cy - 2)
+        path.lineTo(cx + 6, cy + 5)
+        path.lineTo(cx - 6, cy + 5)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    def _paint_pip(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        p.setPen(QPen(fg, 1.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(cx - 6.5, cy - 4.8, 13, 9.6), 1.5, 1.5)
+        p.setBrush(fg)
+        p.drawRect(QRectF(cx + 0.5, cy + 0.2, 4.5, 3.3))
