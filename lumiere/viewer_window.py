@@ -1,4 +1,4 @@
-"""Main Lumiere Viewer window: Telegram dark overlay + Picasa instant UX & HUD."""
+"""Main Lumiere Viewer overlay: Picasa frameless center-stage + bottom hover dock."""
 
 from __future__ import annotations
 
@@ -8,12 +8,26 @@ import subprocess
 from ctypes import wintypes
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPropertyAnimation,
+    Qt,
+    QTimer,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QKeySequence,
+    QPainter,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -71,55 +85,66 @@ def _fmt_ms(ms: int) -> str:
 
 
 class LumiereWindow(QMainWindow):
-    """Dark-overlay frameless/sleek media viewer fusing Picasa & Telegram UX."""
+    """Frameless translucent Picasa-style overlay with auto-hiding bottom dock."""
 
     SPEEDS = [0.5, 1.0, 1.25, 1.5, 2.0]
 
     def __init__(self, initial_path: Path | None = None):
         super().__init__()
         self.setWindowTitle("Lumiere Viewer")
-        self.resize(1220, 820)
-        self.setMinimumSize(640, 440)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)
 
-        # Telegram-style deep dark backdrop
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.availableGeometry())
+        else:
+            self.resize(1280, 800)
+
         self.setStyleSheet("""
-            QMainWindow {
-                background-color: #0b0b0e;
-            }
             QPushButton.hudBtn {
-                background-color: rgba(255, 255, 255, 14);
+                background-color: rgba(255, 255, 255, 16);
                 color: #f4f4f5;
-                border: 1px solid rgba(255, 255, 255, 22);
-                border-radius: 8px;
-                padding: 5px 10px;
+                border: 1px solid rgba(255, 255, 255, 24);
+                border-radius: 7px;
+                padding: 4px 9px;
                 font-family: "Segoe UI", sans-serif;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton.hudBtn:hover {
-                background-color: rgba(255, 255, 255, 34);
-                border-color: rgba(255, 255, 255, 55);
+                background-color: rgba(255, 255, 255, 42);
+                border-color: rgba(255, 255, 255, 70);
             }
-            QPushButton.hudBtn:pressed {
-                background-color: rgba(56, 189, 248, 80);
+            QPushButton.picasaPlay {
+                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(255,255,255,235), stop:1 rgba(190,195,205,220));
+                color: #111115;
+                border: 1px solid rgba(255,255,255,240);
+                border-radius: 16px;
+                font-size: 13px;
+                font-weight: 700;
             }
-            QPushButton.navEdge {
-                background-color: rgba(15, 15, 20, 150);
-                color: rgba(255, 255, 255, 220);
-                border: 1px solid rgba(255, 255, 255, 26);
-                border-radius: 22px;
-                font-size: 20px;
+            QPushButton.picasaPlay:hover {
+                background-color: #ffffff;
+            }
+            QPushButton.closeCorner {
+                background-color: rgba(20, 20, 26, 170);
+                color: rgba(255, 255, 255, 210);
+                border: 1px solid rgba(255, 255, 255, 35);
+                border-radius: 15px;
+                font-size: 15px;
                 font-weight: 600;
             }
-            QPushButton.navEdge:hover {
-                background-color: rgba(35, 35, 45, 220);
+            QPushButton.closeCorner:hover {
+                background-color: rgba(220, 38, 38, 220);
                 color: #ffffff;
-                border-color: rgba(56, 189, 248, 160);
             }
             QSlider::groove:horizontal {
                 height: 4px;
-                background: rgba(255, 255, 255, 45);
+                background: rgba(255, 255, 255, 50);
                 border-radius: 2px;
             }
             QSlider::sub-page:horizontal {
@@ -128,10 +153,10 @@ class LumiereWindow(QMainWindow):
             }
             QSlider::handle:horizontal {
                 background: #ffffff;
-                width: 12px;
-                height: 12px;
+                width: 11px;
+                height: 11px;
                 margin: -4px 0;
-                border-radius: 6px;
+                border-radius: 5px;
             }
         """)
 
@@ -141,9 +166,10 @@ class LumiereWindow(QMainWindow):
         self._files: list[Path] = []
         self._index: int = -1
         self._show_filmstrip = True
+        self._dock_pinned = False
         self._slideshow_active = False
         self._pip_mode = False
-        self._speed_idx = 1  # 1.0x
+        self._speed_idx = 1
         self._seeking = False
 
         self._slideshow_timer = QTimer(self)
@@ -152,71 +178,44 @@ class LumiereWindow(QMainWindow):
 
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self._hide_toast)
+        self._toast_timer.timeout.connect(lambda: self._toast.hide())
+
+        self._hud_hide_timer = QTimer(self)
+        self._hud_hide_timer.setSingleShot(True)
+        self._hud_hide_timer.timeout.connect(self._auto_hide_hud)
 
         self._build_ui()
         self._bind_shortcuts()
 
         if initial_path and initial_path.exists():
             self.open_path(initial_path)
+        else:
+            self._reveal_hud(keep_open=True)
+
+    def paintEvent(self, event) -> None:
+        # Picasa / Telegram translucent dark overlay backdrop
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 195))
 
     def _build_ui(self) -> None:
         central = QWidget(self)
+        central.setMouseTracking(True)
+        central.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
+
+        root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Top HUD Bar
-        self._top_bar = QFrame()
-        self._top_bar.setFixedHeight(44)
-        self._top_bar.setStyleSheet(
-            "background-color: rgba(14, 14, 18, 225); border-bottom: 1px solid rgba(255,255,255,18);"
-        )
-        top_l = QHBoxLayout(self._top_bar)
-        top_l.setContentsMargins(14, 0, 14, 0)
-        top_l.setSpacing(8)
-
-        self._btn_open = self._make_btn("Open", self._open_dialog, "Open file (Ctrl+O)")
-        self._lbl_title = QLabel("Lumiere Viewer")
-        self._lbl_title.setStyleSheet(
-            "color: #f4f4f5; font-size: 13px; font-weight: 600;"
-        )
-        self._lbl_counter = QLabel("")
-        self._lbl_counter.setStyleSheet("color: #9ca3af; font-size: 12px;")
-
-        self._btn_info = self._make_btn(
-            "Info", self.toggle_info, "Toggle EXIF / FFprobe Info (I)"
-        )
-        self._btn_film = self._make_btn(
-            "Strip", self.toggle_filmstrip, "Toggle Filmstrip (T)"
-        )
-        self._btn_ontop = self._make_btn("Pin", self.toggle_on_top, "Always on Top")
-        self._btn_fs = self._make_btn(
-            "Fullscreen", self.toggle_fullscreen, "Fullscreen (F / F11)"
-        )
-
-        top_l.addWidget(self._btn_open)
-        top_l.addSpacing(6)
-        top_l.addWidget(self._lbl_title, 1)
-        top_l.addWidget(self._lbl_counter)
-        top_l.addSpacing(8)
-        top_l.addWidget(self._btn_film)
-        top_l.addWidget(self._btn_info)
-        top_l.addWidget(self._btn_ontop)
-        top_l.addWidget(self._btn_fs)
-        root.addWidget(self._top_bar)
-
-        # Middle stage: Media Stack + Info Drawer + Floating Edge Arrows + Toast
-        self._stage = QWidget()
-        stage_h = QHBoxLayout(self._stage)
-        stage_h.setContentsMargins(0, 0, 0, 0)
-        stage_h.setSpacing(0)
-
         self._media_host = QWidget()
+        self._media_host.setMouseTracking(True)
+        self._media_host.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._stack = QStackedLayout(self._media_host)
+        self._stack.setContentsMargins(0, 0, 0, 0)
+
         self._canvas = ImageCanvas()
         self._canvas.zoom_changed.connect(self._on_zoom_changed)
+        self._canvas.clicked_empty.connect(self.close)
         self._video = VideoPlayerWidget()
         self._video.position_changed.connect(self._on_video_pos)
         self._video.state_changed.connect(self._on_video_state)
@@ -224,66 +223,89 @@ class LumiereWindow(QMainWindow):
 
         self._stack.addWidget(self._canvas)
         self._stack.addWidget(self._video)
-        stage_h.addWidget(self._media_host, 1)
+        root.addWidget(self._media_host, 1)
 
         self._info_panel = InfoPanel()
         self._info_panel.hide()
-        stage_h.addWidget(self._info_panel)
+        root.addWidget(self._info_panel)
 
-        root.addWidget(self._stage, 1)
-
-        # Floating Edge Nav Buttons (parented to _media_host)
-        self._btn_prev = QPushButton("‹", self._media_host)
-        self._btn_prev.setProperty("class", "navEdge")
-        self._btn_prev.setFixedSize(44, 44)
-        self._btn_prev.clicked.connect(self.prev_media)
-
-        self._btn_next = QPushButton("›", self._media_host)
-        self._btn_next.setProperty("class", "navEdge")
-        self._btn_next.setFixedSize(44, 44)
-        self._btn_next.clicked.connect(self.next_media)
+        # Subtle floating top-right Close button (appears on hover)
+        self._btn_close = QPushButton("✕", self._media_host)
+        self._btn_close.setProperty("class", "closeCorner")
+        self._btn_close.setFixedSize(30, 30)
+        self._btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_close.setToolTip("Close (Esc)")
+        self._btn_close.clicked.connect(self.close)
 
         # Floating Toast
         self._toast = QLabel("", self._media_host)
         self._toast.setStyleSheet(
-            "background-color: rgba(15, 15, 20, 220); color: #f8fafc; "
+            "background-color: rgba(15, 15, 20, 225); color: #f8fafc; "
             "border: 1px solid rgba(255,255,255,35); border-radius: 10px; "
-            "padding: 7px 14px; font-size: 12px; font-weight: 500;"
+            "padding: 6px 14px; font-size: 12px; font-weight: 500;"
         )
         self._toast.hide()
 
-        # Bottom Control Bar (Image vs Video controls)
-        self._ctrl_bar = QFrame()
-        self._ctrl_bar.setFixedHeight(48)
-        self._ctrl_bar.setStyleSheet(
-            "background-color: rgba(14, 14, 18, 225); border-top: 1px solid rgba(255,255,255,18);"
-        )
-        ctrl_l = QHBoxLayout(self._ctrl_bar)
-        ctrl_l.setContentsMargins(14, 0, 14, 0)
-        ctrl_l.setSpacing(6)
+        # Picasa-style bottom centered floating dock (caption + pill + filmstrip)
+        self._dock = QWidget(self._media_host)
+        self._dock.setMouseTracking(True)
+        dock_v = QVBoxLayout(self._dock)
+        dock_v.setContentsMargins(0, 0, 0, 0)
+        dock_v.setSpacing(6)
+        dock_v.setAlignment(Qt.AlignmentFlag.AlignHCenter)
 
-        # Image buttons group
+        self._lbl_caption = QLabel("")
+        self._lbl_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl_caption.setStyleSheet(
+            "color: rgba(255, 255, 255, 235); font-family: 'Segoe UI', sans-serif; "
+            "font-size: 12px; font-weight: 500; background: transparent;"
+        )
+        dock_v.addWidget(self._lbl_caption)
+
+        # Compact floating capsule bar
+        self._ctrl_bar = QFrame()
+        self._ctrl_bar.setObjectName("PicasaCapsule")
+        self._ctrl_bar.setStyleSheet("""
+            #PicasaCapsule {
+                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(42, 44, 52, 225), stop:1 rgba(20, 21, 26, 235));
+                border: 1px solid rgba(255, 255, 255, 42);
+                border-radius: 11px;
+            }
+        """)
+        ctrl_l = QHBoxLayout(self._ctrl_bar)
+        ctrl_l.setContentsMargins(10, 6, 10, 6)
+        ctrl_l.setSpacing(5)
+
+        # Image controls
         self._img_grp = QWidget()
+        self._img_grp.setStyleSheet("background: transparent;")
         il = QHBoxLayout(self._img_grp)
         il.setContentsMargins(0, 0, 0, 0)
-        il.setSpacing(6)
+        il.setSpacing(5)
+
         self._btn_zout = self._make_btn(
             "-", lambda: self._canvas.zoom_by(1 / 1.25), "Zoom Out (-)"
         )
-        self._lbl_zoom = QLabel("100%")
-        self._lbl_zoom.setStyleSheet(
-            "color: #cbd5e1; font-size: 12px; min-width: 44px;"
-        )
-        self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._btn_zin = self._make_btn(
             "+", lambda: self._canvas.zoom_by(1.25), "Zoom In (+)"
-        )
-        self._btn_fit = self._make_btn(
-            "Fit", self._canvas.zoom_fit, "Fit to Window (0)"
         )
         self._btn_11 = self._make_btn(
             "1:1", self._canvas.zoom_actual, "Actual Size 100% (1)"
         )
+        self._lbl_zoom = QLabel("Fit")
+        self._lbl_zoom.setStyleSheet(
+            "color: #cbd5e1; font-size: 11px; min-width: 36px; background: transparent;"
+        )
+        self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._btn_prev = self._make_btn("◀", self.prev_media, "Previous (Left)")
+        self._btn_slide = QPushButton("▶")
+        self._btn_slide.setProperty("class", "picasaPlay")
+        self._btn_slide.setFixedSize(32, 32)
+        self._btn_slide.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_slide.setToolTip("Slideshow (S)")
+        self._btn_slide.clicked.connect(self.toggle_slideshow)
+        self._btn_next = self._make_btn("▶", self.next_media, "Next (Right)")
         self._btn_rotl = self._make_btn(
             "↺", self._canvas.rotate_left, "Rotate Left ([)"
         )
@@ -293,35 +315,41 @@ class LumiereWindow(QMainWindow):
         self._btn_flip = self._make_btn(
             "⇄", self._canvas.flip_horizontal, "Flip Horizontal (H)"
         )
-        self._btn_slide = self._make_btn(
-            "Slideshow", self.toggle_slideshow, "Slideshow (S)"
-        )
         for w in (
             self._btn_zout,
-            self._lbl_zoom,
             self._btn_zin,
-            self._btn_fit,
             self._btn_11,
+            self._lbl_zoom,
+            self._btn_prev,
+            self._btn_slide,
+            self._btn_next,
             self._btn_rotl,
             self._btn_rotr,
             self._btn_flip,
-            self._btn_slide,
         ):
             il.addWidget(w)
 
-        # Video buttons group
+        # Video controls
         self._vid_grp = QWidget()
+        self._vid_grp.setStyleSheet("background: transparent;")
         vl = QHBoxLayout(self._vid_grp)
         vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(8)
-        self._btn_play = self._make_btn(
-            "▶", self._video.toggle_play, "Play / Pause (Space)"
-        )
+        vl.setSpacing(6)
+
+        self._btn_vprev = self._make_btn("◀", self.prev_media, "Previous (Left)")
+        self._btn_play = QPushButton("▶")
+        self._btn_play.setProperty("class", "picasaPlay")
+        self._btn_play.setFixedSize(32, 32)
+        self._btn_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_play.setToolTip("Play / Pause (Space)")
+        self._btn_play.clicked.connect(self._video.toggle_play)
+        self._btn_vnext = self._make_btn("▶", self.next_media, "Next (Right)")
         self._lbl_time = QLabel("00:00 / 00:00")
         self._lbl_time.setStyleSheet(
-            "color: #cbd5e1; font-size: 12px; min-width: 88px;"
+            "color: #e4e4e7; font-size: 11px; min-width: 82px; background: transparent;"
         )
         self._seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self._seek_slider.setFixedWidth(180)
         self._seek_slider.setRange(0, 0)
         self._seek_slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self._seek_slider.sliderReleased.connect(self._on_seek_released)
@@ -334,19 +362,19 @@ class LumiereWindow(QMainWindow):
         self._vol_slider = QSlider(Qt.Orientation.Horizontal)
         self._vol_slider.setRange(0, 100)
         self._vol_slider.setValue(85)
-        self._vol_slider.setFixedWidth(76)
+        self._vol_slider.setFixedWidth(60)
         self._vol_slider.valueChanged.connect(self._video.set_volume)
         self._btn_speed = self._make_btn("1x", self._cycle_speed, "Playback Speed")
         self._btn_snap = self._make_btn(
-            "Frame PNG",
-            self._save_video_frame,
-            "Save Current Frame via FFmpeg (Ctrl+S)",
+            "PNG", self._save_video_frame, "Save Frame via FFmpeg (Ctrl+S)"
         )
         self._btn_pip = self._make_btn("PiP", self.toggle_pip, "Picture-in-Picture (P)")
-        for w in (self._btn_play, self._lbl_time):
-            vl.addWidget(w)
-        vl.addWidget(self._seek_slider, 1)
         for w in (
+            self._btn_vprev,
+            self._btn_play,
+            self._btn_vnext,
+            self._lbl_time,
+            self._seek_slider,
             self._btn_mute,
             self._vol_slider,
             self._btn_speed,
@@ -355,32 +383,39 @@ class LumiereWindow(QMainWindow):
         ):
             vl.addWidget(w)
 
-        ctrl_l.addWidget(self._img_grp, 1)
-        ctrl_l.addWidget(self._vid_grp, 1)
+        ctrl_l.addWidget(self._img_grp)
+        ctrl_l.addWidget(self._vid_grp)
         self._vid_grp.hide()
 
-        # Shared action buttons (right side)
-        self._btn_copy = self._make_btn(
-            "Copy", self.copy_current, "Copy Image to Clipboard (Ctrl+C)"
-        )
-        self._btn_reveal = self._make_btn(
-            "Folder", self.reveal_in_explorer, "Show in Explorer (Ctrl+E)"
-        )
+        # Compact trailing actions
+        self._btn_info = self._make_btn("i", self.toggle_info, "Info / EXIF (I)")
+        self._btn_open = self._make_btn("Open", self._open_dialog, "Open File (Ctrl+O)")
         self._btn_del = self._make_btn(
-            "Delete", self.delete_current, "Move to Recycle Bin (Del)"
+            "🗑", self.delete_current, "Delete to Recycle Bin (Del)"
         )
-        ctrl_l.addSpacing(10)
-        ctrl_l.addWidget(self._btn_copy)
-        ctrl_l.addWidget(self._btn_reveal)
-        ctrl_l.addWidget(self._btn_del)
-        root.addWidget(self._ctrl_bar)
+        for w in (self._btn_info, self._btn_open, self._btn_del):
+            ctrl_l.addWidget(w)
 
-        # Bottom Filmstrip
+        dock_v.addWidget(self._ctrl_bar, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        # Compact centered filmstrip (hidden until needed / hovered)
         self._filmstrip = FilmstripWidget(self._cache)
+        self._filmstrip.setFixedWidth(660)
         self._filmstrip.item_selected.connect(self.go_to_index)
-        root.addWidget(self._filmstrip)
+        dock_v.addWidget(self._filmstrip, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        # Opacity animation for Picasa hover reveal
+        self._dock_fx = QGraphicsOpacityEffect(self._dock)
+        self._dock.setGraphicsEffect(self._dock_fx)
+        self._dock_anim = QPropertyAnimation(self._dock_fx, b"opacity", self)
+        self._dock_anim.setDuration(180)
+        self._dock_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._dock_fx.setOpacity(0.0)
 
         self._media_host.installEventFilter(self)
+        self._canvas.installEventFilter(self)
+        self._video.installEventFilter(self)
+        self._dock.installEventFilter(self)
 
     def _make_btn(self, text: str, slot, tip: str = "") -> QPushButton:
         b = QPushButton(text)
@@ -425,19 +460,61 @@ class LumiereWindow(QMainWindow):
             sc.activated.connect(fn)
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self._media_host and event.type() == QEvent.Type.Resize:
+        et = event.type()
+        if obj is self._media_host and et == QEvent.Type.Resize:
             self._position_floating()
+        elif et == QEvent.Type.MouseMove:
+            pos = self._media_host.mapFromGlobal(event.globalPosition().toPoint())
+            h = self._media_host.height()
+            in_bottom_zone = pos.y() >= h - 165
+            in_top_right = pos.y() <= 60 and pos.x() >= self._media_host.width() - 80
+            if in_bottom_zone or self._dock.underMouse():
+                self._reveal_hud(keep_open=True)
+            elif in_top_right:
+                self._btn_close.show()
+                self._hud_hide_timer.start(1600)
+            elif (
+                self._hud_hide_timer.isActive() is False
+                and self._dock_fx.opacity() > 0.1
+            ):
+                self._hud_hide_timer.start(900)
         return super().eventFilter(obj, event)
+
+    def _reveal_hud(self, keep_open: bool = False) -> None:
+        self._btn_close.show()
+        if self._dock_fx.opacity() < 0.99:
+            self._dock_anim.stop()
+            self._dock_anim.setStartValue(self._dock_fx.opacity())
+            self._dock_anim.setEndValue(1.0)
+            self._dock_anim.start()
+        if keep_open:
+            self._hud_hide_timer.stop()
+        else:
+            self._hud_hide_timer.start(2200)
+
+    def _auto_hide_hud(self) -> None:
+        if self._dock_pinned or self._dock.underMouse():
+            return
+        self._dock_anim.stop()
+        self._dock_anim.setStartValue(self._dock_fx.opacity())
+        self._dock_anim.setEndValue(0.0)
+        self._dock_anim.start()
+        self._btn_close.hide()
 
     def _position_floating(self) -> None:
         w, h = self._media_host.width(), self._media_host.height()
-        self._btn_prev.move(16, (h - self._btn_prev.height()) // 2)
-        self._btn_next.move(
-            w - self._btn_next.width() - 16, (h - self._btn_next.height()) // 2
-        )
+        self._btn_close.move(w - self._btn_close.width() - 16, 16)
+
+        max_strip_w = max(280, min(680, w - 48))
+        self._filmstrip.setFixedWidth(max_strip_w)
+        self._dock.adjustSize()
+        dw = self._dock.width()
+        dh = self._dock.height()
+        self._dock.move((w - dw) // 2, max(12, h - dh - 14))
+
         if self._toast.isVisible():
             self._toast.adjustSize()
-            self._toast.move((w - self._toast.width()) // 2, 18)
+            self._toast.move((w - self._toast.width()) // 2, 22)
 
     def _show_toast(self, msg: str) -> None:
         self._toast.setText(msg)
@@ -445,9 +522,6 @@ class LumiereWindow(QMainWindow):
         self._toast.show()
         self._position_floating()
         self._toast_timer.start(2200)
-
-    def _hide_toast(self) -> None:
-        self._toast.hide()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -480,8 +554,8 @@ class LumiereWindow(QMainWindow):
             self.go_to_index(idx)
         else:
             self._canvas.clear()
-            self._lbl_title.setText("No supported media found")
-            self._lbl_counter.setText("")
+            self._lbl_caption.setText("No supported media found")
+            self._reveal_hud(keep_open=True)
 
     def go_to_index(self, idx: int) -> None:
         if not self._files:
@@ -490,8 +564,6 @@ class LumiereWindow(QMainWindow):
         self._index = idx
         path = self._files[idx]
 
-        self._lbl_title.setText(path.name)
-        self._lbl_counter.setText(f"{idx + 1} of {len(self._files)}")
         self._filmstrip.set_current_index(idx)
         self.setWindowTitle(f"{path.name} - Lumiere Viewer")
 
@@ -500,6 +572,7 @@ class LumiereWindow(QMainWindow):
             self._vid_grp.show()
             self._stack.setCurrentWidget(self._video)
             self._video.load(path, autoplay=True)
+            self._lbl_caption.setText(f"{path.name}  ({idx + 1} / {len(self._files)})")
         else:
             self._video.stop()
             self._vid_grp.hide()
@@ -508,7 +581,14 @@ class LumiereWindow(QMainWindow):
             pm = self._cache.get_image(path)
             if pm:
                 self._canvas.set_image(pm, path)
-            # Prefetch neighbors (Picasa secret!)
+                self._lbl_caption.setText(
+                    f"{path.name} ({pm.width()} x {pm.height()})  ·  {idx + 1} / {len(self._files)}"
+                )
+            else:
+                self._lbl_caption.setText(
+                    f"{path.name}  ·  {idx + 1} / {len(self._files)}"
+                )
+
             neighbors = [
                 self._files[(idx + d) % len(self._files)]
                 for d in (-1, 1, 2)
@@ -516,12 +596,18 @@ class LumiereWindow(QMainWindow):
             ]
             self._cache.prefetch(neighbors)
 
+        self._position_floating()
         if self._info_panel.isVisible():
             self._info_panel.set_metadata(extract_metadata(path))
 
     def _on_async_image_loaded(self, key: str, pm) -> None:
         if 0 <= self._index < len(self._files) and str(self._files[self._index]) == key:
-            self._canvas.set_image(pm, self._files[self._index])
+            path = self._files[self._index]
+            self._canvas.set_image(pm, path)
+            self._lbl_caption.setText(
+                f"{path.name} ({pm.width()} x {pm.height()})  ·  {self._index + 1} / {len(self._files)}"
+            )
+            self._position_floating()
 
     def prev_media(self) -> None:
         if self._files:
@@ -538,9 +624,7 @@ class LumiereWindow(QMainWindow):
             self.next_media()
 
     def _on_escape(self) -> None:
-        if self.isFullScreen():
-            self.showNormal()
-        elif self._pip_mode:
+        if self._pip_mode:
             self.toggle_pip()
         else:
             self.close()
@@ -590,17 +674,13 @@ class LumiereWindow(QMainWindow):
         self._info_panel.setVisible(show)
         if show and 0 <= self._index < len(self._files):
             self._info_panel.set_metadata(extract_metadata(self._files[self._index]))
+        QTimer.singleShot(0, self._position_floating)
 
     def toggle_filmstrip(self) -> None:
         self._show_filmstrip = not self._show_filmstrip
         self._filmstrip.setVisible(self._show_filmstrip)
-
-    def toggle_on_top(self) -> None:
-        flags = self.windowFlags()
-        on_top = bool(flags & Qt.WindowType.WindowStaysOnTopHint)
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, not on_top)
-        self.show()
-        self._show_toast("Always on top: OFF" if on_top else "Always on top: ON")
+        self._reveal_hud(keep_open=True)
+        self._position_floating()
 
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
@@ -611,26 +691,28 @@ class LumiereWindow(QMainWindow):
     def toggle_pip(self) -> None:
         self._pip_mode = not self._pip_mode
         if self._pip_mode:
-            self._top_bar.hide()
             self._filmstrip.hide()
             self._info_panel.hide()
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.resize(440, 270)
             self.show()
         else:
-            self._top_bar.show()
             self._filmstrip.setVisible(self._show_filmstrip)
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
-            self.resize(1220, 820)
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                self.setGeometry(screen.availableGeometry())
             self.show()
 
     def toggle_slideshow(self) -> None:
         self._slideshow_active = not self._slideshow_active
         if self._slideshow_active:
             self._slideshow_timer.start()
+            self._btn_slide.setText("⏸")
             self._show_toast("Slideshow started (3s)")
         else:
             self._slideshow_timer.stop()
+            self._btn_slide.setText("▶")
             self._show_toast("Slideshow stopped")
 
     def copy_current(self) -> None:
@@ -666,8 +748,7 @@ class LumiereWindow(QMainWindow):
                 self._index = -1
                 self._canvas.clear()
                 self._filmstrip.set_files([], -1)
-                self._lbl_title.setText("Folder empty")
-                self._lbl_counter.setText("")
+                self._lbl_caption.setText("Folder empty")
             else:
                 new_idx = min(self._index, len(self._files) - 1)
                 self._filmstrip.set_files(self._files, new_idx)

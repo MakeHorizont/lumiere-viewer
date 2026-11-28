@@ -185,6 +185,14 @@ class ImageCanvas(QWidget):
             self.update()
             event.accept()
 
+    def _image_screen_rect(self) -> QRectF:
+        ts = self._transformed_size()
+        w = ts.width() * self._zoom
+        h = ts.height() * self._zoom
+        cx = self.width() / 2.0 + self._pan.x()
+        cy = self.height() / 2.0 + self._pan.y()
+        return QRectF(cx - w / 2.0, cy - h / 2.0, w, h)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             ts = self._transformed_size()
@@ -195,6 +203,14 @@ class ImageCanvas(QWidget):
                 self._dragging = True
                 self._drag_last = event.position()
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+            if (
+                not self._pixmap
+                or self._pixmap.isNull()
+                or not self._image_screen_rect().contains(event.position())
+            ):
+                self.clicked_empty.emit()
                 event.accept()
                 return
         super().mousePressEvent(event)

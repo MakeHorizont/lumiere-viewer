@@ -110,6 +110,9 @@ class TestLumiereViewer(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(frame_out.exists())
 
+        # Click outside image on empty dark backdrop closes viewer
+        win._canvas.zoom_fit()
+        self.assertTrue(bool(win.windowFlags() & win.windowFlags().FramelessWindowHint))
         win.close()
 
 

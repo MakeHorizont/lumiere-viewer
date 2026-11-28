@@ -110,8 +110,10 @@ class FilmstripWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        # Subtle dark backdrop pill
-        painter.fillRect(self.rect(), QColor(12, 12, 15, 200))
+        # Compact rounded dark glass pill
+        painter.setBrush(QColor(16, 16, 20, 215))
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
 
         step = self._step()
         first = max(0, int((self._scroll_x - self.THUMB_W) // step))
