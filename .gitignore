@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+build/
+target/
+*.log
+.DS_Store
+Thumbs.db
+artifacts/
+scratch/
