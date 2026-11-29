@@ -18,26 +18,45 @@ from PySide6.QtWidgets import QPushButton, QWidget
 
 
 def superellipse_path(
-    rect: QRectF, exponent: float = 4.2, steps: int = 96
+    rect: QRectF, exponent: float = 2.9, steps: int = 128
 ) -> QPainterPath:
-    """Build a smooth G-continuous superellipse (squircle) path stretched to `rect`."""
+    """Build a smooth squircle or stretched superellipse pill without flat-corner harshness."""
     cx, cy = rect.center().x(), rect.center().y()
     a = max(1.0, rect.width() / 2.0)
     b = max(1.0, rect.height() / 2.0)
-    # Stretch exponent proportionally along the longer axis for pill/squircle balance
-    ratio = max(a / b, b / a)
-    nx = exponent * (ratio * 0.85 if a > b else 1.0)
-    ny = exponent * (ratio * 0.85 if b > a else 1.0)
-    px = 2.0 / nx
-    py = 2.0 / ny
+    p_exp = 2.0 / exponent
 
     path = QPainterPath()
+    if a > b * 1.35:
+        # Stretched superellipse pill: true rounded superellipse caps + flat horizontal span
+        cap = b
+        flat = a - cap
+        half_steps = max(24, steps // 2)
+        for i in range(half_steps + 1):
+            # Right cap: -pi/2 .. +pi/2
+            t = -math.pi / 2.0 + (math.pi * i) / half_steps
+            ct, st = math.cos(t), math.sin(t)
+            x = (cx + flat) + cap * math.copysign(abs(ct) ** p_exp, ct)
+            y = cy + cap * math.copysign(abs(st) ** p_exp, st)
+            if i == 0:
+                path.moveTo(x, y)
+            else:
+                path.lineTo(x, y)
+        for i in range(half_steps + 1):
+            # Left cap: +pi/2 .. +3*pi/2
+            t = math.pi / 2.0 + (math.pi * i) / half_steps
+            ct, st = math.cos(t), math.sin(t)
+            x = (cx - flat) + cap * math.copysign(abs(ct) ** p_exp, ct)
+            y = cy + cap * math.copysign(abs(st) ** p_exp, st)
+            path.lineTo(x, y)
+        path.closeSubpath()
+        return path
+
     for i in range(steps + 1):
         t = (2.0 * math.pi * i) / steps
-        ct = math.cos(t)
-        st = math.sin(t)
-        x = cx + a * math.copysign(abs(ct) ** px, ct)
-        y = cy + b * math.copysign(abs(st) ** py, st)
+        ct, st = math.cos(t), math.sin(t)
+        x = cx + a * math.copysign(abs(ct) ** p_exp, ct)
+        y = cy + b * math.copysign(abs(st) ** p_exp, st)
         if i == 0:
             path.moveTo(x, y)
         else:
@@ -53,13 +72,13 @@ class PicasaCapsule(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
-        shape = superellipse_path(r, exponent=3.8, steps=128)
+        shape = superellipse_path(r, exponent=2.6, steps=160)
 
         grad = QLinearGradient(0, r.top(), 0, r.bottom())
         grad.setColorAt(0.0, QColor(44, 46, 54, 228))
         grad.setColorAt(1.0, QColor(20, 21, 26, 238))
         p.setBrush(grad)
-        p.setPen(QPen(QColor(255, 255, 255, 48), 1.1))
+        p.setPen(QPen(QColor(255, 255, 255, 52), 1.1))
         p.drawPath(shape)
 
 
@@ -123,8 +142,8 @@ class PicasaButton(QPushButton):
             self._paint_transport_arrow(p, r, self.kind == "arrow_right")
             return
 
-        # Dark glass superellipse button (no hard rect/arc seam)
-        shape = superellipse_path(r, exponent=4.2, steps=80)
+        # Dark glass superellipse button (soft squircle exponent=2.9)
+        shape = superellipse_path(r, exponent=2.9, steps=96)
         grad = QLinearGradient(0, r.top(), 0, r.bottom())
         if self._pressed:
             grad.setColorAt(0.0, QColor(28, 30, 36, 240))
@@ -182,12 +201,11 @@ class PicasaButton(QPushButton):
     def _paint_close_circle(self, p: QPainter, r: QRectF) -> None:
         d = min(r.width(), r.height()) - 1.5
         cr = QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d)
-        shape = superellipse_path(cr, exponent=2.4, steps=96)
         bg = QColor(220, 38, 38, 225) if self._hovered else QColor(20, 20, 26, 185)
         border = QColor(255, 255, 255, 105 if self._hovered else 48)
         p.setBrush(bg)
         p.setPen(QPen(border, 1.1))
-        p.drawPath(shape)
+        p.drawEllipse(cr)
 
         cx, cy = cr.center().x(), cr.center().y()
         arm = 4.5
@@ -244,7 +262,7 @@ class PicasaButton(QPushButton):
             grad.setColorAt(0.0, QColor(115, 120, 130, 225))
             grad.setColorAt(1.0, QColor(62, 66, 74, 235))
 
-        shape = superellipse_path(r.adjusted(1, 2, -1, -2), exponent=3.8, steps=80)
+        shape = superellipse_path(r.adjusted(1, 2, -1, -2), exponent=2.8, steps=96)
         p.setBrush(grad)
         p.setPen(QPen(QColor(255, 255, 255, 90 if self._hovered else 55), 1.0))
         p.drawPath(shape)
