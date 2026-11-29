@@ -7,7 +7,7 @@ mod sidecar;
 use eframe::egui::{
     self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
-use hud::{draw_superellipse, picasa_button, IconKind};
+use hud::{draw_superellipse_gradient, picasa_button, IconKind};
 use loader::{scan_folder, AsyncLoader};
 use sidecar::{FolderStateStore, ImageState};
 use std::collections::HashMap;
@@ -37,6 +37,7 @@ struct LumiereNativeApp {
     last_slide: Instant,
     hud_alpha: f32,
     last_hud_activity: Instant,
+    show_info: bool,
     error_msg: Option<String>,
     toast: Option<(String, Instant)>,
 }
@@ -66,6 +67,7 @@ impl LumiereNativeApp {
             last_slide: Instant::now(),
             hud_alpha: 1.0,
             last_hud_activity: Instant::now(),
+            show_info: false,
             error_msg: None,
             toast: None,
         };
@@ -287,6 +289,9 @@ impl LumiereNativeApp {
                             self.zoom = 1.0;
                             self.pan = Vec2::ZERO;
                         }
+                        egui::Key::I => {
+                            self.show_info = !self.show_info;
+                        }
                         egui::Key::Delete => self.delete_current(),
                         egui::Key::O if modifiers.ctrl => {
                             open_picker = true;
@@ -480,9 +485,9 @@ impl eframe::App for LumiereNativeApp {
                         }
                     });
 
-                    // Caption + Capsule + Filmstrip
-                    let cap_w = 500.0_f32.min(stage.width() - 32.0);
-                    let dock_h = if self.files.len() > 1 { 118.0 } else { 64.0 };
+                    // Caption + Capsule (exact match to Python/Picasa glass bar)
+                    let cap_w = 576.0_f32.min(stage.width() - 32.0);
+                    let dock_h = if self.files.len() > 1 { 88.0 } else { 66.0 };
                     let dock_rect = Rect::from_center_size(
                         Pos2::new(stage.center().x, stage.bottom() - dock_h * 0.5 - 14.0),
                         Vec2::new(680.0_f32.min(stage.width() - 32.0), dock_h),
@@ -494,12 +499,13 @@ impl eframe::App for LumiereNativeApp {
                                 let cap = format!("{} ({} x {})  ·  {} / {}", name, self.current_size[0], self.current_size[1], self.index + 1, self.files.len());
                                 ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * self.hud_alpha) as u8)));
                             }
-                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 24.0), Vec2::new(cap_w, 46.0));
-                            draw_superellipse(
+                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 26.0), Vec2::new(cap_w, 50.0));
+                            draw_superellipse_gradient(
                                 ui.painter(),
                                 bar_rect,
                                 2.6,
-                                Color32::from_rgba_unmultiplied(28, 30, 36, (232.0 * self.hud_alpha) as u8),
+                                Color32::from_rgba_unmultiplied(44, 46, 54, (228.0 * self.hud_alpha) as u8),
+                                Color32::from_rgba_unmultiplied(20, 21, 26, (238.0 * self.hud_alpha) as u8),
                                 Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (52.0 * self.hud_alpha) as u8)),
                                 128,
                             );
@@ -519,12 +525,21 @@ impl eframe::App for LumiereNativeApp {
                                         self.zoom = 1.0;
                                         self.pan = Vec2::ZERO;
                                     }
+                                    let z_txt = format!("{}%", (self.zoom * 100.0).round() as i32);
+                                    ui.add_sized(
+                                        Vec2::new(40.0, 24.0),
+                                        egui::Label::new(
+                                            egui::RichText::new(z_txt)
+                                                .size(11.0)
+                                                .color(Color32::from_rgba_unmultiplied(203, 213, 225, (240.0 * self.hud_alpha) as u8)),
+                                        ),
+                                    );
                                     if picasa_button(ui, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous", self.hud_alpha).clicked() && !self.files.is_empty() {
                                         let prev = (self.index + self.files.len() - 1) % self.files.len();
                                         self.go_to(prev);
                                     }
                                     let play_kind = if self.slideshow { IconKind::Pause } else { IconKind::Play };
-                                    if picasa_button(ui, play_kind, Vec2::new(36.0, 36.0), "Slideshow (S)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, play_kind, Vec2::new(38.0, 38.0), "Slideshow (S)", self.hud_alpha).clicked() {
                                         self.slideshow = !self.slideshow;
                                         self.last_slide = Instant::now();
                                     }
@@ -559,6 +574,12 @@ impl eframe::App for LumiereNativeApp {
                                             self.compare_tex = None;
                                         }
                                     }
+                                    if picasa_button(ui, IconKind::Crop(false), Vec2::new(32.0, 30.0), "Crop (Python build)", self.hud_alpha).clicked() {
+                                        self.show_toast("Crop available in Python build (run_viewer.bat)");
+                                    }
+                                    if picasa_button(ui, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), "Info (I)", self.hud_alpha).clicked() {
+                                        self.show_info = !self.show_info;
+                                    }
                                     if picasa_button(ui, IconKind::Folder, Vec2::new(32.0, 30.0), "Open (Ctrl+O)", self.hud_alpha).clicked() {
                                         if let Some(p) = rfd::FileDialog::new().pick_file() {
                                             self.open_path(&p);
@@ -571,6 +592,30 @@ impl eframe::App for LumiereNativeApp {
                             });
                         });
                     });
+                }
+
+                if self.show_info {
+                    if let Some(p) = self.files.get(self.index) {
+                        let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 280.0, 64.0), Pos2::new(stage.right() - 16.0, 210.0));
+                        draw_superellipse_gradient(
+                            ui.painter(),
+                            info_rect,
+                            3.0,
+                            Color32::from_rgba_unmultiplied(24, 25, 32, 232),
+                            Color32::from_rgba_unmultiplied(16, 17, 22, 238),
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                            64,
+                        );
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(14.0)), |ui| {
+                            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                            let sz = std::fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0);
+                            ui.label(egui::RichText::new("Image Info").strong().size(13.5).color(Color32::WHITE));
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(format!("File: {}", name)).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.label(egui::RichText::new(format!("Dimensions: {} x {}", self.current_size[0], self.current_size[1])).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.label(egui::RichText::new(format!("Size: {} KB", sz)).size(12.0).color(Color32::LIGHT_GRAY));
+                        });
+                    }
                 }
 
                 if let Some((msg, ts_t)) = &self.toast {
