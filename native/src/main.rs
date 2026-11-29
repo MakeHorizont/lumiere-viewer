@@ -655,9 +655,9 @@ impl eframe::App for LumiereNativeApp {
                         }
                     });
 
-                    let cap_w = 592.0_f32.min(stage.width() - 32.0);
+                    let cap_w = 640.0_f32.min(stage.width() - 32.0);
                     let strip_visible = self.show_filmstrip && !self.files.is_empty();
-                    let dock_h = if strip_visible { 148.0 } else { 76.0 };
+                    let dock_h = if strip_visible { 150.0 } else { 78.0 };
                     let dock_rect = Rect::from_center_size(
                         Pos2::new(stage.center().x, stage.bottom() - dock_h * 0.5 - 12.0),
                         Vec2::new(680.0_f32.min(stage.width() - 32.0), dock_h),
@@ -670,7 +670,7 @@ impl eframe::App for LumiereNativeApp {
                                 let cap = format!("{} ({} x {})  ·  {} / {}", name, self.current_size[0], self.current_size[1], self.index + 1, self.files.len());
                                 ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * self.hud_alpha) as u8)));
                             }
-                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 27.0), Vec2::new(cap_w, 50.0));
+                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 28.0), Vec2::new(cap_w, 52.0));
                             draw_superellipse_gradient(
                                 ui.painter(),
                                 bar_rect,

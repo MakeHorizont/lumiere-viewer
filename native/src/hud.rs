@@ -248,15 +248,16 @@ pub fn picasa_button(
                     let cw = matches!(kind, IconKind::RotRight);
                     let r = 5.5;
                     let mut arc = Vec::with_capacity(36);
-                    let (start, end) = if cw { (-220.0_f32, 35.0_f32) } else { (400.0_f32, 145.0_f32) };
+                    // CW (RotRight): gap on right-bottom, arc from 290 deg through 180/90 to 35 deg
+                    // CCW (RotLeft): gap on left-bottom, arc from -110 deg through 0/90 to 145 deg
+                    let (start, end) = if cw { (290.0_f32, 35.0_f32) } else { (-110.0_f32, 145.0_f32) };
                     for i in 0..=32 {
                         let deg = start + (end - start) * (i as f32 / 32.0);
                         let rad = deg.to_radians();
                         arc.push(Pos2::new(c.x + r * rad.cos(), c.y - r * rad.sin()));
                     }
                     p.add(egui::Shape::line(arc, Stroke::new(1.8_f32, fg)));
-                    let tip_deg = end;
-                    let tip_rad = tip_deg.to_radians();
+                    let tip_rad = end.to_radians();
                     let (tx, ty) = if cw {
                         (tip_rad.sin(), tip_rad.cos())
                     } else {
