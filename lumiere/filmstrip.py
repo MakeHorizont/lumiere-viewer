@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from .media_loader import MediaCache
+from .picasa_hud import superellipse_path
 
 
 class FilmstripWidget(QWidget):
@@ -110,10 +111,15 @@ class FilmstripWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        # Compact rounded dark glass pill
+        # Compact superellipse dark glass pill
+        bg_shape = superellipse_path(
+            QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75),
+            exponent=3.8,
+            steps=128,
+        )
         painter.setBrush(QColor(16, 16, 20, 215))
-        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
-        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        painter.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+        painter.drawPath(bg_shape)
 
         step = self._step()
         first = max(0, int((self._scroll_x - self.THUMB_W) // step))

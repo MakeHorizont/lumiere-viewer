@@ -26,7 +26,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
-    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
@@ -40,7 +39,7 @@ from .canvas import ImageCanvas
 from .filmstrip import FilmstripWidget
 from .info_panel import InfoPanel
 from .media_loader import MediaCache, extract_metadata, scan_media_folder
-from .picasa_hud import PicasaButton
+from .picasa_hud import PicasaButton, PicasaCapsule
 
 
 def _send_to_recycle_bin(path: Path) -> bool:
@@ -179,18 +178,9 @@ class LumiereWindow(QMainWindow):
         )
         dock_v.addWidget(self._lbl_caption)
 
-        self._ctrl_bar = QFrame()
-        self._ctrl_bar.setObjectName("PicasaCapsule")
-        self._ctrl_bar.setStyleSheet("""
-            #PicasaCapsule {
-                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(42, 44, 52, 225), stop:1 rgba(20, 21, 26, 235));
-                border: 1px solid rgba(255, 255, 255, 42);
-                border-radius: 11px;
-            }
-        """)
+        self._ctrl_bar = PicasaCapsule()
         ctrl_l = QHBoxLayout(self._ctrl_bar)
-        ctrl_l.setContentsMargins(10, 6, 10, 6)
+        ctrl_l.setContentsMargins(12, 7, 12, 7)
         ctrl_l.setSpacing(4)
 
         self._btn_zout = self._vbtn(
@@ -274,6 +264,7 @@ class LumiereWindow(QMainWindow):
         self._dock_anim = QPropertyAnimation(self._dock_fx, b"opacity", self)
         self._dock_anim.setDuration(180)
         self._dock_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._dock_anim.finished.connect(self._on_dock_anim_finished)
         self._dock_fx.setOpacity(0.0)
 
         self._media_host.installEventFilter(self)
@@ -361,7 +352,11 @@ class LumiereWindow(QMainWindow):
 
     def _reveal_hud(self, keep_open: bool = False) -> None:
         self._btn_close.show()
-        if self._dock_fx.opacity() < 0.99:
+        if not self._dock_fx.isEnabled() and self._dock.isVisible():
+            pass
+        elif self._dock_fx.opacity() < 0.99:
+            self._dock.show()
+            self._dock_fx.setEnabled(True)
             self._dock_anim.stop()
             self._dock_anim.setStartValue(self._dock_fx.opacity())
             self._dock_anim.setEndValue(1.0)
@@ -374,11 +369,17 @@ class LumiereWindow(QMainWindow):
     def _auto_hide_hud(self) -> None:
         if self._dock_pinned or self._dock.underMouse():
             return
+        self._dock_fx.setEnabled(True)
         self._dock_anim.stop()
         self._dock_anim.setStartValue(self._dock_fx.opacity())
         self._dock_anim.setEndValue(0.0)
         self._dock_anim.start()
         self._btn_close.hide()
+
+    def _on_dock_anim_finished(self) -> None:
+        if self._dock_fx.opacity() >= 0.99:
+            # Disable offscreen opacity buffer when static so vector curves stay razor sharp
+            self._dock_fx.setEnabled(False)
 
     def _position_floating(self) -> None:
         w, h = self._media_host.width(), self._media_host.height()
