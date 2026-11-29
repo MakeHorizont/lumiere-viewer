@@ -1,4 +1,4 @@
-"""Telegram-style dark translucent EXIF & FFprobe metadata drawer."""
+"""Telegram-style dark translucent EXIF metadata drawer with ru/en i18n."""
 
 from __future__ import annotations
 
@@ -12,15 +12,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import tr
 from .media_loader import MediaMetadata
 
 
 class InfoPanel(QFrame):
-    """Slide-over dark glass panel showing image EXIF or video stream specs."""
+    """Slide-over dark glass panel showing image EXIF & file specs."""
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, lang: str = "en", parent: QWidget | None = None):
         super().__init__(parent)
-        self.setFixedWidth(300)
+        self._lang = lang
+        # +20%..+35% wider for Russian labels
+        self.setFixedWidth(360)
         self.setObjectName("InfoPanel")
         self.setStyleSheet("""
             #InfoPanel {
@@ -49,7 +52,7 @@ class InfoPanel(QFrame):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(10)
 
-        self._title = QLabel("Media Info")
+        self._title = QLabel(tr("info_title", self._lang))
         self._title.setObjectName("InfoTitle")
         root.addWidget(self._title)
 
@@ -67,18 +70,22 @@ class InfoPanel(QFrame):
         scroll.setWidget(self._container)
         root.addWidget(scroll)
 
+    def set_language(self, lang: str) -> None:
+        self._lang = lang
+        self._title.setText(tr("info_title", lang))
+
     def set_metadata(self, meta: MediaMetadata) -> None:
         while self._form.rowCount() > 0:
             self._form.removeRow(0)
 
         rows = [
-            ("File", meta.name),
-            ("Type", meta.kind),
-            ("Size", meta.size_str),
-            ("Dimensions", meta.dimensions),
+            (tr("file", self._lang), meta.name),
+            (tr("type", self._lang), tr("type_image", self._lang)),
+            (tr("size", self._lang), meta.size_str),
+            (tr("dimensions", self._lang), meta.dimensions),
         ]
         for k, v in meta.details.items():
-            rows.append((k, v))
+            rows.append((tr(k, self._lang), v))
 
         for k, v in rows:
             klbl = QLabel(k)

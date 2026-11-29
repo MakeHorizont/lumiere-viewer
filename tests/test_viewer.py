@@ -15,6 +15,7 @@ from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
+from lumiere.i18n import tr
 from lumiere.ipc import SingleInstanceServer
 from lumiere.media_loader import (
     MediaCache,
@@ -23,6 +24,7 @@ from lumiere.media_loader import (
     load_qimage_fast,
     scan_media_folder,
 )
+from lumiere.sidecar import FolderStateStore, ImageState
 from lumiere.viewer_window import LumiereWindow
 
 
@@ -215,7 +217,39 @@ class TestLumiereViewer(unittest.TestCase):
         self.assertEqual(win._index, cur_idx)
 
         self.assertTrue(bool(win.windowFlags() & win.windowFlags().FramelessWindowHint))
+
+        # Test Star persistence, Compare mode, Crop, and Minimap pan
+        win.toggle_star()
+        self.assertTrue(win._store.get(win._files[win._index]).starred)
+
+        win.toggle_compare()
+        self.assertTrue(win._compare_active)
+        self.assertFalse(win._compare_canvas.isHidden())
+        win.toggle_compare()
+        self.assertFalse(win._compare_active)
+
+        win.toggle_crop()
+        self.assertTrue(win._canvas.is_crop_mode())
+        win._canvas._crop_rect = win._canvas._image_screen_rect().adjusted(
+            10, 10, -10, -10
+        )
+        cropped = win._canvas.get_cropped_pixmap()
+        self.assertIsNotNone(cropped)
+        self.assertGreater(cropped.width(), 0)
+        win.toggle_crop()
+
         win.close()
+
+    def test_sidecar_and_i18n(self) -> None:
+        store = FolderStateStore()
+        st = ImageState(rotation=90, flip_h=True, starred=True)
+        store.set(self.png_path, st)
+        loaded = FolderStateStore().get(self.png_path)
+        self.assertEqual(loaded, st)
+        store.set(self.png_path, ImageState())  # resets and cleans sidecar
+
+        self.assertEqual(tr("type_image", "ru"), "Изображение")
+        self.assertEqual(tr("type_image", "en"), "Image")
 
 
 if __name__ == "__main__":

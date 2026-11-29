@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
+from PySide6.QtGui import QColorSpace, QImage, QImageReader, QPainter, QPixmap
 
 IMAGE_EXTS = {
     ".jpg",
@@ -126,6 +126,10 @@ def load_qimage_fast(path: Path) -> tuple[QImage, str]:
     reader.setAutoTransform(True)
     img = reader.read()
     if not img.isNull():
+        cs = img.colorSpace()
+        srgb = QColorSpace(QColorSpace.NamedColorSpace.SRgb)
+        if cs.isValid() and cs != srgb:
+            img.convertToColorSpace(srgb)
         return img, ""
     qt_err = reader.errorString()
 
@@ -136,6 +140,20 @@ def load_qimage_fast(path: Path) -> tuple[QImage, str]:
         Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
         with Image.open(path) as pil_img:
             pil_img = ImageOps.exif_transpose(pil_img)
+            if icc := pil_img.info.get("icc_profile"):
+                try:
+                    import io
+
+                    from PIL import ImageCms
+
+                    src_prof = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+                    dst_prof = ImageCms.createProfile("sRGB")
+                    mode = "RGBA" if pil_img.mode in ("RGBA", "LA", "PA") else "RGB"
+                    pil_img = ImageCms.profileToProfile(
+                        pil_img, src_prof, dst_prof, outputMode=mode
+                    )
+                except Exception:
+                    pass
             if pil_img.mode not in ("RGB", "RGBA"):
                 pil_img = pil_img.convert("RGBA")
             fmt = (

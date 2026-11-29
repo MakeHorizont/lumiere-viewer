@@ -26,6 +26,7 @@ class FilmstripWidget(QWidget):
         super().__init__(parent)
         self._cache = cache
         self._files: list[Path] = []
+        self._starred: set[str] = set()
         self._current_index = -1
         self._hover_index = -1
         self._scroll_x = 0.0
@@ -34,10 +35,21 @@ class FilmstripWidget(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cache.thumb_loaded.connect(lambda _k, _pm: self.update())
 
-    def set_files(self, files: list[Path], current_index: int) -> None:
+    def set_files(
+        self, files: list[Path], current_index: int, starred: set[str] | None = None
+    ) -> None:
         self._files = files
+        if starred is not None:
+            self._starred = starred
         self._current_index = current_index
         self._center_on_current()
+        self.update()
+
+    def set_starred(self, name: str, is_starred: bool) -> None:
+        if is_starred:
+            self._starred.add(name)
+        else:
+            self._starred.discard(name)
         self.update()
 
     def set_current_index(self, index: int) -> None:
@@ -159,6 +171,12 @@ class FilmstripWidget(QWidget):
                 painter.drawPixmap(rect, scaled, QRect(sx, sy, phys_w, phys_h))
 
             painter.restore()
+
+            if path.name in self._starred:
+                sx, sy = rect.right() - 8.0, rect.top() + 8.0
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#facc15"))
+                painter.drawEllipse(QRectF(sx - 3.5, sy - 3.5, 7.0, 7.0))
 
             if is_cur:
                 painter.setPen(QPen(QColor("#ffffff"), 2.0))

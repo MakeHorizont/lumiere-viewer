@@ -1,4 +1,4 @@
-"""Main Lumiere Viewer overlay: Picasa frameless center-stage image viewer."""
+"""Main Lumiere Viewer overlay: Picasa center-stage + Star, Compare, Crop, Sidecar, i18n."""
 
 from __future__ import annotations
 
@@ -38,9 +38,11 @@ from PySide6.QtWidgets import (
 
 from .canvas import ImageCanvas
 from .filmstrip import FilmstripWidget
+from .i18n import detect_lang, tr
 from .info_panel import InfoPanel
 from .media_loader import MediaCache, MediaMetadata
 from .picasa_hud import PicasaButton, PicasaCapsule
+from .sidecar import FolderStateStore, ImageState
 
 
 def _send_to_recycle_bin(path: Path) -> bool:
@@ -76,11 +78,12 @@ def _send_to_recycle_bin(path: Path) -> bool:
 
 
 class LumiereWindow(QMainWindow):
-    """Frameless translucent Picasa-style overlay with auto-hiding bottom dock."""
+    """Frameless translucent Picasa-style overlay with Star, Compare, Crop, and Sidecar."""
 
     def __init__(self, initial_path: Path | None = None):
         super().__init__()
-        self.setWindowTitle("Lumiere Viewer")
+        self._lang = detect_lang()
+        self.setWindowTitle(tr("app_title", self._lang))
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAcceptDrops(True)
@@ -94,6 +97,7 @@ class LumiereWindow(QMainWindow):
         self._cache.folder_scanned.connect(self._on_folder_scanned)
         self._cache.metadata_loaded.connect(self._on_metadata_loaded)
 
+        self._store = FolderStateStore()
         self._files: list[Path] = []
         self._index: int = -1
         self._scan_gen: int = 0
@@ -101,6 +105,8 @@ class LumiereWindow(QMainWindow):
         self._show_filmstrip = True
         self._dock_pinned = False
         self._slideshow_active = False
+        self._compare_active = False
+        self._compare_path: Path | None = None
 
         self._slideshow_timer = QTimer(self)
         self._slideshow_timer.setInterval(3000)
@@ -116,6 +122,7 @@ class LumiereWindow(QMainWindow):
 
         self._build_ui()
         self._bind_shortcuts()
+        self._apply_language()
 
         if initial_path and initial_path.exists():
             self.open_path(initial_path)
@@ -139,26 +146,36 @@ class LumiereWindow(QMainWindow):
         self._media_host = QWidget()
         self._media_host.setMouseTracking(True)
         self._media_host.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        host_l = QVBoxLayout(self._media_host)
+        host_l = QHBoxLayout(self._media_host)
         host_l.setContentsMargins(0, 0, 0, 0)
+        host_l.setSpacing(4)
+
+        # Left pinned canvas for 2-up Compare mode
+        self._compare_canvas = ImageCanvas()
+        self._compare_canvas.clicked_empty.connect(self.close)
+        self._compare_canvas.hide()
+        host_l.addWidget(self._compare_canvas, 1)
 
         self._canvas = ImageCanvas()
         self._canvas.zoom_changed.connect(self._on_zoom_changed)
         self._canvas.clicked_empty.connect(self.close)
-        host_l.addWidget(self._canvas)
+        host_l.addWidget(self._canvas, 1)
+
         root.addWidget(self._media_host, 1)
 
-        self._info_panel = InfoPanel()
+        self._info_panel = InfoPanel(lang=self._lang)
         self._info_panel.hide()
         root.addWidget(self._info_panel)
 
-        # Crisp vector top-right Close button (appears on hover)
         self._btn_close = PicasaButton(
-            "close", tip="Close (Esc)", width=30, height=30, parent=self._media_host
+            "close",
+            tip=tr("tip_close", self._lang),
+            width=30,
+            height=30,
+            parent=self._media_host,
         )
         self._btn_close.clicked.connect(self.close)
 
-        # Floating Toast
         self._toast = QLabel("", self._media_host)
         self._toast.setStyleSheet(
             "background-color: rgba(15, 15, 20, 225); color: #f8fafc; "
@@ -167,7 +184,6 @@ class LumiereWindow(QMainWindow):
         )
         self._toast.hide()
 
-        # Picasa-style bottom centered floating dock (caption + capsule + filmstrip)
         self._dock = QWidget(self._media_host)
         self._dock.setMouseTracking(True)
         dock_v = QVBoxLayout(self._dock)
@@ -189,56 +205,33 @@ class LumiereWindow(QMainWindow):
         ctrl_l.setSpacing(4)
 
         self._btn_zout = self._vbtn(
-            "minus", lambda: self._canvas.zoom_by(1 / 1.25), "Zoom Out (-)", width=30
+            "minus", lambda: self._canvas.zoom_by(1 / 1.25), width=30
         )
-        self._btn_zin = self._vbtn(
-            "plus", lambda: self._canvas.zoom_by(1.25), "Zoom In (+)", width=30
-        )
+        self._btn_zin = self._vbtn("plus", lambda: self._canvas.zoom_by(1.25), width=30)
         self._btn_11 = self._vbtn(
-            "text",
-            self._canvas.zoom_actual,
-            "Actual Size 100% (1)",
-            label="1:1",
-            width=34,
+            "text", self._canvas.zoom_actual, label="1:1", width=34
         )
-        self._lbl_zoom = QLabel("Fit")
+        self._lbl_zoom = QLabel(tr("fit", self._lang))
         self._lbl_zoom.setStyleSheet(
-            "color: #cbd5e1; font-size: 11px; min-width: 34px; background: transparent;"
+            "color: #cbd5e1; font-size: 11px; min-width: 46px; background: transparent;"
         )
         self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self._btn_prev = self._vbtn(
-            "arrow_left",
-            self.prev_media,
-            "Previous (Left / A / Ф)",
-            width=34,
-            height=30,
-        )
+        self._btn_prev = self._vbtn("arrow_left", self.prev_media, width=34, height=30)
         self._btn_slide = self._vbtn(
-            "play_circle", self.toggle_slideshow, "Slideshow (S)", width=38, height=38
+            "play_circle", self.toggle_slideshow, width=38, height=38
         )
-        self._btn_next = self._vbtn(
-            "arrow_right", self.next_media, "Next (Right / D / В)", width=34, height=30
-        )
+        self._btn_next = self._vbtn("arrow_right", self.next_media, width=34, height=30)
 
-        self._btn_rotl = self._vbtn(
-            "rot_left", self._canvas.rotate_left, "Rotate Left ([)", width=32
-        )
-        self._btn_rotr = self._vbtn(
-            "rot_right", self._canvas.rotate_right, "Rotate Right (])", width=32
-        )
-        self._btn_flip = self._vbtn(
-            "flip", self._canvas.flip_horizontal, "Flip Horizontal (H)", width=32
-        )
-        self._btn_info = self._vbtn(
-            "info", self.toggle_info, "Info / EXIF (I)", width=32
-        )
-        self._btn_open = self._vbtn(
-            "folder", self._open_dialog, "Open File (Ctrl+O)", width=32
-        )
-        self._btn_del = self._vbtn(
-            "trash", self.delete_current, "Delete to Recycle Bin (Del)", width=32
-        )
+        self._btn_rotl = self._vbtn("rot_left", self._rotate_left, width=32)
+        self._btn_rotr = self._vbtn("rot_right", self._rotate_right, width=32)
+        self._btn_flip = self._vbtn("flip", self._flip_horizontal, width=32)
+        self._btn_star = self._vbtn("star", self.toggle_star, width=32)
+        self._btn_compare = self._vbtn("compare", self.toggle_compare, width=32)
+        self._btn_crop = self._vbtn("crop", self.toggle_crop, width=32)
+        self._btn_info = self._vbtn("info", self.toggle_info, width=32)
+        self._btn_open = self._vbtn("folder", self._open_dialog, width=32)
+        self._btn_del = self._vbtn("trash", self.delete_current, width=32)
 
         for w in (
             self._btn_zout,
@@ -251,6 +244,9 @@ class LumiereWindow(QMainWindow):
             self._btn_rotl,
             self._btn_rotr,
             self._btn_flip,
+            self._btn_star,
+            self._btn_compare,
+            self._btn_crop,
             self._btn_info,
             self._btn_open,
             self._btn_del,
@@ -260,7 +256,7 @@ class LumiereWindow(QMainWindow):
         dock_v.addWidget(self._ctrl_bar, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self._filmstrip = FilmstripWidget(self._cache)
-        self._filmstrip.setFixedWidth(660)
+        self._filmstrip.setFixedWidth(680)
         self._filmstrip.item_selected.connect(self.go_to_index)
         dock_v.addWidget(self._filmstrip, 0, Qt.AlignmentFlag.AlignHCenter)
 
@@ -274,6 +270,7 @@ class LumiereWindow(QMainWindow):
 
         self._media_host.installEventFilter(self)
         self._canvas.installEventFilter(self)
+        self._compare_canvas.installEventFilter(self)
         self._dock.installEventFilter(self)
 
     def _vbtn(
@@ -289,6 +286,27 @@ class LumiereWindow(QMainWindow):
         b.clicked.connect(slot)
         return b
 
+    def _apply_language(self) -> None:
+        L = self._lang
+        self._canvas.set_drop_hint(tr("drop_hint", L))
+        self._info_panel.set_language(L)
+        self._btn_close.setToolTip(tr("tip_close", L))
+        self._btn_zout.setToolTip(tr("tip_zoom_out", L))
+        self._btn_zin.setToolTip(tr("tip_zoom_in", L))
+        self._btn_11.setToolTip(tr("tip_actual", L))
+        self._btn_prev.setToolTip(tr("tip_prev", L))
+        self._btn_slide.setToolTip(tr("tip_slide", L))
+        self._btn_next.setToolTip(tr("tip_next", L))
+        self._btn_rotl.setToolTip(tr("tip_rot_left", L))
+        self._btn_rotr.setToolTip(tr("tip_rot_right", L))
+        self._btn_flip.setToolTip(tr("tip_flip", L))
+        self._btn_star.setToolTip(tr("tip_star", L))
+        self._btn_compare.setToolTip(tr("tip_compare", L))
+        self._btn_crop.setToolTip(tr("tip_crop", L))
+        self._btn_info.setToolTip(tr("tip_info", L))
+        self._btn_open.setToolTip(tr("tip_open", L))
+        self._btn_del.setToolTip(tr("tip_delete", L))
+
     def _bind_shortcuts(self) -> None:
         bindings = [
             ("Left", self.prev_media),
@@ -298,22 +316,29 @@ class LumiereWindow(QMainWindow):
             ("A", self.prev_media),
             ("D", self.next_media),
             ("Space", self.next_media),
-            ("Escape", self.close),
+            ("Escape", self._on_escape),
+            ("Return", self._on_enter),
+            ("Enter", self._on_enter),
             ("F", self.toggle_fullscreen),
             ("F11", self.toggle_fullscreen),
             ("I", self.toggle_info),
             ("T", self.toggle_filmstrip),
             ("S", self.toggle_slideshow),
+            ("B", self.toggle_star),
+            ("C", self.toggle_compare),
+            ("X", self.toggle_crop),
+            ("Ctrl+L", self.toggle_language),
             ("+", lambda: self._canvas.zoom_by(1.25)),
             ("=", lambda: self._canvas.zoom_by(1.25)),
             ("-", lambda: self._canvas.zoom_by(1 / 1.25)),
             ("0", self._canvas.zoom_fit),
             ("1", self._canvas.zoom_actual),
-            ("[", self._canvas.rotate_left),
-            ("]", self._canvas.rotate_right),
-            ("H", self._canvas.flip_horizontal),
+            ("[", self._rotate_left),
+            ("]", self._rotate_right),
+            ("H", self._flip_horizontal),
             ("Delete", self.delete_current),
             ("Ctrl+O", self._open_dialog),
+            ("Ctrl+S", self.save_current),
             ("Ctrl+C", self.copy_current),
             ("Ctrl+E", self.reveal_in_explorer),
         ]
@@ -383,7 +408,6 @@ class LumiereWindow(QMainWindow):
 
     def _on_dock_anim_finished(self) -> None:
         if self._dock_fx.opacity() >= 0.99:
-            # Disable offscreen opacity buffer when static so vector curves stay razor sharp
             self._dock_fx.setEnabled(False)
 
     def _position_floating(self) -> None:
@@ -422,7 +446,7 @@ class LumiereWindow(QMainWindow):
     def _open_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Open Image",
+            tr("dlg_open", self._lang),
             str(self._files[self._index].parent)
             if self._files and self._index >= 0
             else "",
@@ -451,7 +475,6 @@ class LumiereWindow(QMainWindow):
         path = path.resolve()
         self._pending_target = path if path.is_file() else None
         if path.is_file():
-            # Immediately display target without waiting for 10k-file folder scan
             self._files = [path]
             self._index = 0
             self._filmstrip.set_files(self._files, 0)
@@ -460,16 +483,16 @@ class LumiereWindow(QMainWindow):
             self._files = []
             self._index = -1
             self._canvas.clear()
-            self._lbl_caption.setText("Scanning folder...")
+            self._lbl_caption.setText(tr("scanning", self._lang))
         self._scan_gen = self._cache.scan_folder_async(path)
 
     def _on_folder_scanned(self, gen: int, files: list, idx: int) -> None:
         if gen != self._scan_gen:
             return
         self._files = files
+        starred = {p.name for p in files if self._store.get(p).starred}
         if idx >= 0 and files:
-            self._filmstrip.set_files(files, idx)
-            # Only re-navigate if index/path changed or nothing was shown yet
+            self._filmstrip.set_files(files, idx, starred=starred)
             cur_path = self._pending_target
             if cur_path and cur_path in files:
                 self._index = files.index(cur_path)
@@ -490,7 +513,7 @@ class LumiereWindow(QMainWindow):
             self._index = -1
             self._filmstrip.set_files([], -1)
             self._canvas.clear()
-            self._lbl_caption.setText("No supported images found")
+            self._lbl_caption.setText(tr("no_images", self._lang))
             self._reveal_hud(keep_open=True)
 
     def go_to_index(self, idx: int) -> None:
@@ -499,13 +522,21 @@ class LumiereWindow(QMainWindow):
         idx = idx % len(self._files)
         self._index = idx
         path = self._files[idx]
+        state = self._store.get(path)
+
+        self._btn_star.text_label = "active" if state.starred else ""
+        self._btn_star.update()
+        self._btn_crop.text_label = ""
+        self._btn_crop.update()
 
         self._filmstrip.set_current_index(idx)
-        self.setWindowTitle(f"{path.name} - Lumiere Viewer")
+        self.setWindowTitle(f"{path.name} - {tr('app_title', self._lang)}")
 
         pm = self._cache.get_image(path)
         if pm:
-            self._canvas.set_image(pm, path)
+            self._canvas.set_image(
+                pm, path, rotation=state.rotation, flip_h=state.flip_h
+            )
             self._lbl_caption.setText(
                 f"{path.name} ({pm.width()} x {pm.height()})  ·  {idx + 1} / {len(self._files)}"
             )
@@ -527,7 +558,10 @@ class LumiereWindow(QMainWindow):
     def _on_async_image_loaded(self, key: str, pm) -> None:
         if 0 <= self._index < len(self._files) and str(self._files[self._index]) == key:
             path = self._files[self._index]
-            self._canvas.set_image(pm, path)
+            state = self._store.get(path)
+            self._canvas.set_image(
+                pm, path, rotation=state.rotation, flip_h=state.flip_h
+            )
             self._lbl_caption.setText(
                 f"{path.name} ({pm.width()} x {pm.height()})  ·  {self._index + 1} / {len(self._files)}"
             )
@@ -557,6 +591,142 @@ class LumiereWindow(QMainWindow):
     def _on_zoom_changed(self, zoom: float) -> None:
         self._lbl_zoom.setText(f"{int(round(zoom * 100))}%")
 
+    def _save_transform_state(
+        self, rotation: int | None = None, flip_h: bool | None = None
+    ) -> None:
+        if not (0 <= self._index < len(self._files)):
+            return
+        path = self._files[self._index]
+        st = self._store.get(path)
+        if rotation is not None:
+            st.rotation = rotation
+        if flip_h is not None:
+            st.flip_h = flip_h
+        self._store.set(path, st)
+
+    def _rotate_left(self) -> None:
+        rot = self._canvas.rotate_left()
+        self._save_transform_state(rotation=rot)
+
+    def _rotate_right(self) -> None:
+        rot = self._canvas.rotate_right()
+        self._save_transform_state(rotation=rot)
+
+    def _flip_horizontal(self) -> None:
+        flipped = self._canvas.flip_horizontal()
+        self._save_transform_state(flip_h=flipped)
+
+    def toggle_star(self) -> None:
+        if not (0 <= self._index < len(self._files)):
+            return
+        path = self._files[self._index]
+        st = self._store.get(path)
+        st.starred = not st.starred
+        self._store.set(path, st)
+        self._btn_star.text_label = "active" if st.starred else ""
+        self._btn_star.update()
+        self._filmstrip.set_starred(path.name, st.starred)
+        self._show_toast(
+            tr("toast_starred" if st.starred else "toast_unstarred", self._lang)
+        )
+
+    def toggle_compare(self) -> None:
+        if not self._compare_active:
+            if not (0 <= self._index < len(self._files)):
+                return
+            pm = self._canvas.render_transformed_pixmap()
+            if not pm or pm.isNull():
+                return
+            self._compare_active = True
+            self._compare_path = self._files[self._index]
+            self._compare_canvas.set_image(pm, path=None)
+            self._compare_canvas.show()
+            self._btn_compare.text_label = "active"
+            self._btn_compare.update()
+            self._show_toast(tr("toast_compare_on", self._lang))
+        else:
+            self._compare_active = False
+            self._compare_path = None
+            self._compare_canvas.clear()
+            self._compare_canvas.hide()
+            self._btn_compare.text_label = ""
+            self._btn_compare.update()
+            self._show_toast(tr("toast_compare_off", self._lang))
+
+    def toggle_crop(self) -> None:
+        if not self._canvas.current_pixmap():
+            return
+        active = not self._canvas.is_crop_mode()
+        self._canvas.set_crop_mode(active)
+        self._btn_crop.text_label = "active" if active else ""
+        self._btn_crop.update()
+        if active:
+            self._show_toast(tr("toast_crop_hint", self._lang))
+
+    def _on_escape(self) -> None:
+        if self._canvas.is_crop_mode():
+            self.toggle_crop()
+        elif self._compare_active:
+            self.toggle_compare()
+        else:
+            self.close()
+
+    def _on_enter(self) -> None:
+        if not self._canvas.is_crop_mode():
+            return
+        cropped = self._canvas.get_cropped_pixmap()
+        if (
+            cropped is None
+            or cropped.isNull()
+            or not (0 <= self._index < len(self._files))
+        ):
+            self.toggle_crop()
+            return
+        src = self._files[self._index]
+        ext = src.suffix.lower()
+        out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
+        out_path = src.with_name(f"{src.stem}_crop{out_ext}")
+        counter = 1
+        while out_path.exists():
+            out_path = src.with_name(f"{src.stem}_crop_{counter}{out_ext}")
+            counter += 1
+        ok = cropped.save(str(out_path))
+        self.toggle_crop()
+        if ok:
+            self._show_toast(tr("toast_saved", self._lang, name=out_path.name))
+            self.open_path(out_path)
+        else:
+            self._show_toast(tr("toast_save_err", self._lang, name=out_path.name))
+
+    def save_current(self) -> None:
+        if not (0 <= self._index < len(self._files)):
+            return
+        pm = self._canvas.render_transformed_pixmap()
+        if not pm or pm.isNull():
+            return
+        src = self._files[self._index]
+        out, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("dlg_save_title", self._lang),
+            str(src.with_name(f"{src.stem}_edited.png")),
+            "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp)",
+        )
+        if out:
+            ok = pm.save(out)
+            self._show_toast(
+                tr(
+                    "toast_saved" if ok else "toast_save_err",
+                    self._lang,
+                    name=Path(out).name,
+                )
+            )
+
+    def toggle_language(self) -> None:
+        self._lang = "en" if self._lang == "ru" else "ru"
+        self._apply_language()
+        if self._info_panel.isVisible() and 0 <= self._index < len(self._files):
+            self._cache.request_metadata(self._files[self._index])
+
     def toggle_info(self) -> None:
         show = not self._info_panel.isVisible()
         self._info_panel.setVisible(show)
@@ -582,18 +752,18 @@ class LumiereWindow(QMainWindow):
             self._slideshow_timer.start()
             self._btn_slide.text_label = "pause"
             self._btn_slide.update()
-            self._show_toast("Slideshow started (3s)")
+            self._show_toast(tr("toast_slide_on", self._lang))
         else:
             self._slideshow_timer.stop()
             self._btn_slide.text_label = ""
             self._btn_slide.update()
-            self._show_toast("Slideshow stopped")
+            self._show_toast(tr("toast_slide_off", self._lang))
 
     def copy_current(self) -> None:
-        pm = self._canvas.current_pixmap()
+        pm = self._canvas.render_transformed_pixmap()
         if pm and not pm.isNull():
             QApplication.clipboard().setPixmap(pm)
-            self._show_toast("Copied image to clipboard")
+            self._show_toast(tr("toast_copied", self._lang))
 
     def reveal_in_explorer(self) -> None:
         if 0 <= self._index < len(self._files):
@@ -605,34 +775,35 @@ class LumiereWindow(QMainWindow):
         if not (0 <= self._index < len(self._files)):
             return
         target = self._files[self._index]
-        prompt = (
-            f"Move '{target.name}' to Recycle Bin?"
-            if os.name == "nt"
-            else f"Permanently delete '{target.name}'?"
+        prompt = tr(
+            "dlg_del_win" if os.name == "nt" else "dlg_del_unix",
+            self._lang,
+            name=target.name,
         )
         ans = QMessageBox.question(
             self,
-            "Delete File",
+            tr("dlg_del_title", self._lang),
             prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        # Stop active QMovie / release file handle before OS deletion
         self._canvas.clear()
         if _send_to_recycle_bin(target):
             self._cache.invalidate(target)
+            st = ImageState()
+            self._store.set(target, st)
             self._files.pop(self._index)
             if not self._files:
                 self._index = -1
                 self._canvas.clear()
                 self._filmstrip.set_files([], -1)
-                self._lbl_caption.setText("Folder empty")
+                self._lbl_caption.setText(tr("folder_empty", self._lang))
             else:
                 new_idx = min(self._index, len(self._files) - 1)
                 self._filmstrip.set_files(self._files, new_idx)
                 self.go_to_index(new_idx)
-            self._show_toast(f"Deleted {target.name}")
+            self._show_toast(tr("toast_deleted", self._lang, name=target.name))
 
     def closeEvent(self, event) -> None:
         self._cache.shutdown()

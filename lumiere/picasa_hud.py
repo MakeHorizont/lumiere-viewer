@@ -197,6 +197,12 @@ class PicasaButton(QPushButton):
             self._paint_folder(p, cx, cy, fg)
         elif self.kind == "pip":
             self._paint_pip(p, cx, cy, fg)
+        elif self.kind == "star":
+            self._paint_star(p, cx, cy, fg)
+        elif self.kind == "compare":
+            self._paint_compare(p, cx, cy, fg)
+        elif self.kind == "crop":
+            self._paint_crop(p, cx, cy, fg)
 
     def _paint_close_circle(self, p: QPainter, r: QRectF) -> None:
         d = min(r.width(), r.height()) - 1.5
@@ -385,3 +391,65 @@ class PicasaButton(QPushButton):
         p.drawRoundedRect(QRectF(cx - 6.5, cy - 4.8, 13, 9.6), 1.5, 1.5)
         p.setBrush(fg)
         p.drawRect(QRectF(cx + 0.5, cy + 0.2, 4.5, 3.3))
+
+    def _paint_star(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        pts: list[QPointF] = []
+        r_out, r_in = 6.5, 2.8
+        for i in range(10):
+            ang = math.radians(-90 + i * 36)
+            r = r_out if i % 2 == 0 else r_in
+            pts.append(QPointF(cx + r * math.cos(ang), cy + r * math.sin(ang)))
+        active = self.text_label == "active"
+        color = QColor("#facc15") if active else fg
+        p.setPen(
+            QPen(
+                color,
+                1.4,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        p.setBrush(color if active else Qt.BrushStyle.NoBrush)
+        p.drawPolygon(QPolygonF(pts))
+
+    def _paint_compare(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        active = self.text_label == "active"
+        color = QColor("#38bdf8") if active else fg
+        p.setPen(QPen(color, 1.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(cx - 6.5, cy - 5.0, 5.2, 10.0), 1.2, 1.2)
+        p.drawRoundedRect(QRectF(cx + 1.3, cy - 5.0, 5.2, 10.0), 1.2, 1.2)
+
+    def _paint_crop(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
+        active = self.text_label == "active"
+        color = QColor("#38bdf8") if active else fg
+        p.setPen(
+            QPen(
+                color,
+                1.6,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        # Top-left & bottom-right interlocking crop brackets
+        p.drawPolyline(
+            QPolygonF(
+                [
+                    QPointF(cx - 6, cy - 3.5),
+                    QPointF(cx + 3.5, cy - 3.5),
+                    QPointF(cx + 3.5, cy + 6),
+                ]
+            )
+        )
+        p.drawPolyline(
+            QPolygonF(
+                [
+                    QPointF(cx - 3.5, cy - 6),
+                    QPointF(cx - 3.5, cy + 3.5),
+                    QPointF(cx + 6, cy + 3.5),
+                ]
+            )
+        )
