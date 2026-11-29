@@ -1,19 +1,22 @@
 # Lumiere Viewer
 
-Open-source, ultra-fast image & video viewer combining **Picasa Photo Viewer**'s instant preloading, zoom minimap, and filmstrip UX with **Telegram Desktop**'s dark overlay, floating HUD, and video playback controls — powered by **Qt6 (PySide6)**, **Pillow**, and **FFmpeg**.
+Open-source, ultra-fast frameless image viewer combining **Picasa Photo Viewer**'s center-stage translucent overlay, instant preloading, free image dragging, zoom minimap, and filmstrip with **Telegram Desktop**'s dark glass aesthetics.
 
-## Features
-- **Instant Image Switching**: Background `QThreadPool` prefetcher + LRU cache (`-1`, `+1`, `+2` neighbors).
-- **Smooth Zoom & Picasa Minimap**: Wheel zoom-to-cursor, double-click `Fit <-> 1:1`, drag-to-pan, and a corner minimap viewport when zoomed in.
-- **Transformations**: Rotate (`[` / `]`), Flip Horizontal (`H`), Animated GIF/WebP playback.
-- **Video Playback + FFmpeg**: Hardware-accelerated Qt6 `QMediaPlayer` with speed control (`0.5x`–`2x`), frame-step (`,` / `.`), Picture-in-Picture (`P`), lossless PNG frame export (`Ctrl+S` via `ffmpeg`), and automatic `ffmpeg` remux fallback for exotic containers.
-- **Bottom Filmstrip**: Async thumbnail strip for both images and videos (`ffmpeg` frame extraction).
-- **EXIF & FFprobe Info Drawer (`I`)**: Camera, lens, exposure, ISO, or video codec, FPS, bitrate, audio stream.
-- **Windows Integration**: Move to Recycle Bin (`Del`), Copy to Clipboard (`Ctrl+C`), Reveal in Explorer (`Ctrl+E`), Drag & Drop.
+## Supported Formats
+- **Standard & Web**: JPG/JPEG/JFIF, PNG/APNG, WebP (static & animated), GIF, AVIF, HEIC/HEIF, JXL, SVG/SVGZ
+- **Desktop & Pro**: BMP, ICO/CUR, TIFF, TGA, PSD, DDS, PCX, PPM/PGM/PBM, XBM/XPM
+- **Camera RAW** (via `ffmpeg` fallback): DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF
+
+## Hotkeys
+- `Left` / `Right`, `A` / `D`, `Ф` / `В`, `PgUp` / `PgDown`, `Space` — Previous / Next image
+- `Wheel` — Zoom to cursor; `Double-Click` — Fit <-> 1:1; `Drag` — Move image freely on screen
+- `[` / `]` — Rotate Left / Right; `H` — Flip Horizontal
+- `S` — Slideshow; `I` — EXIF Info Drawer; `T` — Toggle Filmstrip; `F` / `F11` — Fullscreen
+- `Ctrl+C` — Copy Image; `Ctrl+E` — Reveal in Explorer; `Del` — Move to Recycle Bin; `Esc` / Click outside — Close
 
 ## Run
 ```bash
 pip install -r requirements.txt
 python -m lumiere "C:\path\to\photo_or_folder"
 ```
-Or drag any image/video onto `run_viewer.bat`.
+Or drag any image onto `run_viewer.bat`.

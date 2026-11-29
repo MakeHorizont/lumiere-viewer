@@ -70,6 +70,9 @@ class PicasaButton(QPushButton):
         if self.kind == "play_circle":
             self._paint_play_circle(p, r)
             return
+        if self.kind == "close":
+            self._paint_close_circle(p, r)
+            return
         if self.kind in ("arrow_left", "arrow_right"):
             self._paint_transport_arrow(p, r, self.kind == "arrow_right")
             return
@@ -125,6 +128,22 @@ class PicasaButton(QPushButton):
             self._paint_folder(p, cx, cy, fg)
         elif self.kind == "pip":
             self._paint_pip(p, cx, cy, fg)
+
+    def _paint_close_circle(self, p: QPainter, r: QRectF) -> None:
+        d = min(r.width(), r.height()) - 1.0
+        cr = QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d)
+        bg = QColor(220, 38, 38, 225) if self._hovered else QColor(20, 20, 26, 175)
+        border = QColor(255, 255, 255, 95 if self._hovered else 42)
+        p.setBrush(bg)
+        p.setPen(QPen(border, 1.0))
+        p.drawEllipse(cr)
+
+        cx, cy = cr.center().x(), cr.center().y()
+        arm = 4.5
+        fg = QColor(255, 255, 255, 245 if self._hovered else 215)
+        p.setPen(QPen(fg, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(cx - arm, cy - arm), QPointF(cx + arm, cy + arm))
+        p.drawLine(QPointF(cx + arm, cy - arm), QPointF(cx - arm, cy + arm))
 
     def _paint_play_circle(self, p: QPainter, r: QRectF) -> None:
         d = min(r.width(), r.height()) - 2.0

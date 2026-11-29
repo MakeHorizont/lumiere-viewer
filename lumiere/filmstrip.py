@@ -8,7 +8,7 @@ from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
-from .media_loader import MediaCache, is_video
+from .media_loader import MediaCache
 
 
 class FilmstripWidget(QWidget):
@@ -150,14 +150,6 @@ class FilmstripWidget(QWidget):
                 painter.drawPixmap(
                     rect, scaled, QRect(sx, sy, self.THUMB_W, self.THUMB_H)
                 )
-
-            if is_video(path):
-                badge = QRect(rect.right() - 18, rect.bottom() - 16, 15, 13)
-                painter.setBrush(QColor(0, 0, 0, 175))
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawRoundedRect(badge, 3, 3)
-                painter.setPen(QColor(255, 255, 255))
-                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, "▶")
 
             painter.restore()
 
