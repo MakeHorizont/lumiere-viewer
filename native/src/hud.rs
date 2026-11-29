@@ -246,25 +246,26 @@ pub fn picasa_button(
                 }
                 IconKind::RotLeft | IconKind::RotRight => {
                     let cw = matches!(kind, IconKind::RotRight);
-                    let r = 5.4;
-                    let mut arc = Vec::with_capacity(28);
-                    let (start, end) = if cw { (-215.0_f32, 35.0_f32) } else { (395.0_f32, 145.0_f32) };
-                    for i in 0..=24 {
-                        let deg = start + (end - start) * (i as f32 / 24.0);
+                    let r = 5.5;
+                    let mut arc = Vec::with_capacity(36);
+                    let (start, end) = if cw { (-220.0_f32, 35.0_f32) } else { (400.0_f32, 145.0_f32) };
+                    for i in 0..=32 {
+                        let deg = start + (end - start) * (i as f32 / 32.0);
                         let rad = deg.to_radians();
                         arc.push(Pos2::new(c.x + r * rad.cos(), c.y - r * rad.sin()));
                     }
                     p.add(egui::Shape::line(arc, Stroke::new(1.8_f32, fg)));
-                    let end_rad = end.to_radians();
+                    let tip_deg = end;
+                    let tip_rad = tip_deg.to_radians();
                     let (tx, ty) = if cw {
-                        (end_rad.sin(), end_rad.cos())
+                        (tip_rad.sin(), tip_rad.cos())
                     } else {
-                        (-end_rad.sin(), -end_rad.cos())
+                        (-tip_rad.sin(), -tip_rad.cos())
                     };
-                    let ax = c.x + r * end_rad.cos();
-                    let ay = c.y - r * end_rad.sin();
+                    let ax = c.x + r * tip_rad.cos();
+                    let ay = c.y - r * tip_rad.sin();
                     let (nx, ny) = (-ty, tx);
-                    let tip = Pos2::new(ax + tx * 3.3, ay + ty * 3.3);
+                    let tip = Pos2::new(ax + tx * 3.2, ay + ty * 3.2);
                     let b1 = Pos2::new(ax - tx * 1.4 + nx * 3.0, ay - ty * 1.4 + ny * 3.0);
                     let b2 = Pos2::new(ax - tx * 1.4 - nx * 3.0, ay - ty * 1.4 - ny * 3.0);
                     p.add(egui::Shape::convex_polygon(vec![tip, b1, b2], fg, Stroke::NONE));

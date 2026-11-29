@@ -14,6 +14,41 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+fn send_to_recycle_bin(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE, SHFILEOPSTRUCTW,
+    };
+
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut wide: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    wide.push(0);
+    wide.push(0);
+
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: wide.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc == 0 && op.fAnyOperationsAborted == 0 {
+        Ok(())
+    } else {
+        Err(format!("SHFileOperationW error {}", rc))
+    }
+}
+
+#[cfg(not(windows))]
+fn send_to_recycle_bin(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
 struct LumiereNativeApp {
     files: Vec<PathBuf>,
     index: usize,
@@ -33,11 +68,16 @@ struct LumiereNativeApp {
     dragging_minimap: bool,
     mini_rect: Rect,
     mini_scale: f32,
+    crop_mode: bool,
+    cropping: bool,
+    crop_start: Pos2,
+    crop_rect: Rect,
     slideshow: bool,
     last_slide: Instant,
     hud_alpha: f32,
     last_hud_activity: Instant,
     show_info: bool,
+    show_filmstrip: bool,
     error_msg: Option<String>,
     toast: Option<(String, Instant)>,
 }
@@ -63,11 +103,16 @@ impl LumiereNativeApp {
             dragging_minimap: false,
             mini_rect: Rect::NOTHING,
             mini_scale: 1.0,
+            crop_mode: false,
+            cropping: false,
+            crop_start: Pos2::ZERO,
+            crop_rect: Rect::NOTHING,
             slideshow: false,
             last_slide: Instant::now(),
             hud_alpha: 1.0,
             last_hud_activity: Instant::now(),
             show_info: false,
+            show_filmstrip: true,
             error_msg: None,
             toast: None,
         };
@@ -103,19 +148,20 @@ impl LumiereNativeApp {
         self.state = self.store.get(&path);
         self.fit_mode = true;
         self.pan = Vec2::ZERO;
+        self.crop_mode = false;
+        self.crop_rect = Rect::NOTHING;
         self.error_msg = None;
         self.last_hud_activity = Instant::now();
 
         if let Some(img) = self.loader.get_cached(&path) {
             self.current_size = img.size;
-            self.current_tex = None; // uploaded lazily in update()
+            self.current_tex = None;
         } else {
             self.current_size = [0, 0];
             self.current_tex = None;
             self.loader.request(path, false);
         }
 
-        // Prefetch neighbors
         if self.files.len() > 1 {
             for d in [-1isize, 1, 2] {
                 let ni = (self.index as isize + d).rem_euclid(self.files.len() as isize) as usize;
@@ -146,12 +192,81 @@ impl LumiereNativeApp {
         (aw / ts.x).min(ah / ts.y).min(1.0)
     }
 
+    fn apply_crop(&mut self, img_rect: Rect) {
+        let Some(src_path) = self.files.get(self.index).cloned() else {
+            self.crop_mode = false;
+            return;
+        };
+        let sel = self.crop_rect.intersect(img_rect);
+        if !sel.is_positive() || sel.width() < 4.0 || sel.height() < 4.0 {
+            self.crop_mode = false;
+            return;
+        }
+        let Ok(reader) = image::ImageReader::open(&src_path) else {
+            self.show_toast("Crop failed to open source");
+            self.crop_mode = false;
+            return;
+        };
+        let Ok(reader) = reader.with_guessed_format() else {
+            self.crop_mode = false;
+            return;
+        };
+        let Ok(mut dyn_img) = reader.decode() else {
+            self.show_toast("Crop failed to decode source");
+            self.crop_mode = false;
+            return;
+        };
+        if self.state.flip_h {
+            dyn_img = dyn_img.fliph();
+        }
+        match self.state.rotation.rem_euclid(360) {
+            90 => dyn_img = dyn_img.rotate90(),
+            180 => dyn_img = dyn_img.rotate180(),
+            270 => dyn_img = dyn_img.rotate270(),
+            _ => {}
+        }
+        let x = ((sel.left() - img_rect.left()) / self.zoom).round().max(0.0) as u32;
+        let y = ((sel.top() - img_rect.top()) / self.zoom).round().max(0.0) as u32;
+        let w = (sel.width() / self.zoom).round().max(1.0) as u32;
+        let h = (sel.height() / self.zoom).round().max(1.0) as u32;
+        let x = x.min(dyn_img.width().saturating_sub(1));
+        let y = y.min(dyn_img.height().saturating_sub(1));
+        let w = w.min(dyn_img.width().saturating_sub(x)).max(1);
+        let h = h.min(dyn_img.height().saturating_sub(y)).max(1);
+
+        let cropped = dyn_img.crop_imm(x, y, w, h);
+        let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
+        let ext = src_path.extension().and_then(|s| s.to_str()).unwrap_or("png");
+        let out_ext = if ["png", "jpg", "jpeg", "webp", "bmp"].contains(&ext.to_ascii_lowercase().as_str()) {
+            ext
+        } else {
+            "png"
+        };
+        let mut out_path = src_path.with_file_name(format!("{}_crop.{}", stem, out_ext));
+        let mut c = 1;
+        while out_path.exists() {
+            out_path = src_path.with_file_name(format!("{}_crop_{}.{}", stem, c, out_ext));
+            c += 1;
+        }
+        self.crop_mode = false;
+        self.crop_rect = Rect::NOTHING;
+        if cropped.save(&out_path).is_ok() {
+            self.show_toast(format!(
+                "Saved {}",
+                out_path.file_name().and_then(|s| s.to_str()).unwrap_or("")
+            ));
+            self.open_path(&out_path);
+        } else {
+            self.show_toast("Failed to save cropped image");
+        }
+    }
+
     fn delete_current(&mut self) {
         if self.files.is_empty() {
             return;
         }
         let target = self.files[self.index].clone();
-        if let Err(e) = std::fs::remove_file(&target) {
+        if let Err(e) = send_to_recycle_bin(&target) {
             self.show_toast(format!("Delete failed: {}", e));
             return;
         }
@@ -213,8 +328,9 @@ impl LumiereNativeApp {
         }
     }
 
-    fn handle_keys(&mut self, ctx: &egui::Context) {
+    fn handle_keys(&mut self, ctx: &egui::Context, img_rect: Rect) {
         let mut open_picker = false;
+        let mut do_crop = false;
         ctx.input(|i| {
             for ev in &i.events {
                 if let egui::Event::Key {
@@ -225,7 +341,20 @@ impl LumiereNativeApp {
                 } = ev
                 {
                     match key {
-                        egui::Key::Escape => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        egui::Key::Escape => {
+                            if self.crop_mode {
+                                self.crop_mode = false;
+                                self.crop_rect = Rect::NOTHING;
+                            } else if self.compare_active {
+                                self.compare_active = false;
+                                self.compare_tex = None;
+                            } else {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        }
+                        egui::Key::Enter if self.crop_mode => {
+                            do_crop = true;
+                        }
                         egui::Key::ArrowLeft | egui::Key::PageUp | egui::Key::A => {
                             if !self.files.is_empty() {
                                 let prev = (self.index + self.files.len() - 1) % self.files.len();
@@ -276,9 +405,19 @@ impl LumiereNativeApp {
                                 self.compare_tex = None;
                             }
                         }
+                        egui::Key::X => {
+                            self.crop_mode = !self.crop_mode;
+                            self.crop_rect = Rect::NOTHING;
+                        }
+                        egui::Key::T => {
+                            self.show_filmstrip = !self.show_filmstrip;
+                        }
                         egui::Key::S => {
                             self.slideshow = !self.slideshow;
                             self.last_slide = Instant::now();
+                        }
+                        egui::Key::I => {
+                            self.show_info = !self.show_info;
                         }
                         egui::Key::Num0 => {
                             self.fit_mode = true;
@@ -288,9 +427,6 @@ impl LumiereNativeApp {
                             self.fit_mode = false;
                             self.zoom = 1.0;
                             self.pan = Vec2::ZERO;
-                        }
-                        egui::Key::I => {
-                            self.show_info = !self.show_info;
                         }
                         egui::Key::Delete => self.delete_current(),
                         egui::Key::O if modifiers.ctrl => {
@@ -318,6 +454,9 @@ impl LumiereNativeApp {
                 }
             }
         });
+        if do_crop {
+            self.apply_crop(img_rect);
+        }
         if open_picker {
             if let Some(p) = rfd::FileDialog::new().pick_file() {
                 self.open_path(&p);
@@ -333,7 +472,6 @@ impl eframe::App for LumiereNativeApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_loader(ctx);
-        self.handle_keys(ctx);
 
         if self.slideshow && self.last_slide.elapsed() >= Duration::from_secs(3) {
             self.last_slide = Instant::now();
@@ -344,7 +482,7 @@ impl eframe::App for LumiereNativeApp {
 
         let screen_rect = ctx.screen_rect();
         let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
-        let in_bottom = pointer_pos.map(|p| p.y >= screen_rect.bottom() - 160.0).unwrap_or(false);
+        let in_bottom = pointer_pos.map(|p| p.y >= screen_rect.bottom() - 165.0).unwrap_or(false);
         if in_bottom {
             self.last_hud_activity = Instant::now();
         }
@@ -357,6 +495,8 @@ impl eframe::App for LumiereNativeApp {
         if (target_alpha - self.hud_alpha).abs() > 0.01 {
             ctx.request_repaint();
         }
+
+        let mut cur_img_rect = Rect::NOTHING;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::from_black_alpha(195)))
@@ -383,9 +523,8 @@ impl eframe::App for LumiereNativeApp {
                     self.zoom = self.compute_fit_zoom(right_stage);
                 }
 
-                // Wheel zoom to cursor
                 let scroll = ctx.input(|i| i.raw_scroll_delta.y);
-                if scroll.abs() > 0.1 && self.current_tex.is_some() {
+                if scroll.abs() > 0.1 && self.current_tex.is_some() && !in_bottom {
                     let factor = if scroll > 0.0 { 1.15 } else { 1.0 / 1.15 };
                     let old_z = self.zoom;
                     let new_z = (old_z * factor).clamp(0.05, 20.0);
@@ -398,9 +537,9 @@ impl eframe::App for LumiereNativeApp {
 
                 let ts = self.transformed_size();
                 let img_rect = Rect::from_center_size(right_stage.center() + self.pan, ts * self.zoom);
+                cur_img_rect = img_rect;
 
                 if let Some(tex) = &self.current_tex {
-                    // Drop shadow
                     ui.painter().rect_filled(img_rect.translate(Vec2::new(4.0, 6.0)), 0.0, Color32::from_black_alpha(110));
                     let uv = if self.state.flip_h {
                         Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
@@ -421,11 +560,33 @@ impl eframe::App for LumiereNativeApp {
                     ui.painter().text(right_stage.center(), egui::Align2::CENTER_CENTER, err, egui::FontId::proportional(15.0), Color32::LIGHT_GRAY);
                 }
 
+                if self.crop_mode && self.crop_rect.is_positive() {
+                    let sel = self.crop_rect.intersect(img_rect);
+                    if sel.is_positive() {
+                        ui.painter().rect(
+                            sel,
+                            0.0,
+                            Color32::from_rgba_unmultiplied(56, 189, 248, 35),
+                            Stroke::new(1.8_f32, Color32::from_rgb(56, 189, 248)),
+                            egui::StrokeKind::Middle,
+                        );
+                        let wpx = (sel.width() / self.zoom).round() as i32;
+                        let hpx = (sel.height() / self.zoom).round() as i32;
+                        ui.painter().text(
+                            Pos2::new(sel.left() + 6.0, (sel.top() - 16.0).max(10.0)),
+                            egui::Align2::LEFT_TOP,
+                            format!("{} x {} (Enter)", wpx, hpx),
+                            egui::FontId::proportional(12.0),
+                            Color32::WHITE,
+                        );
+                    }
+                }
+
                 // Minimap when zoomed beyond viewport
                 if ts.x * self.zoom > right_stage.width() + 4.0 || ts.y * self.zoom > right_stage.height() + 4.0 {
                     let mscale = (128.0 / ts.x.max(1.0)).min(128.0 / ts.y.max(1.0));
                     let msize = ts * mscale;
-                    let mpos = Pos2::new(right_stage.right() - msize.x - 18.0, (right_stage.bottom() - msize.y - 98.0).max(60.0));
+                    let mpos = Pos2::new(right_stage.right() - msize.x - 18.0, (right_stage.bottom() - msize.y - 110.0).max(60.0));
                     self.mini_rect = Rect::from_min_size(mpos, msize);
                     self.mini_scale = mscale;
                     ui.painter().rect(self.mini_rect.expand(2.0), 0.0, Color32::from_black_alpha(180), Stroke::new(1.0_f32, Color32::from_white_alpha(80)), egui::StrokeKind::Outside);
@@ -436,11 +597,15 @@ impl eframe::App for LumiereNativeApp {
                     self.mini_rect = Rect::NOTHING;
                 }
 
-                // Free drag / minimap drag / click-empty-to-close
+                // Free drag / crop / minimap / click-empty-to-close
                 let stage_resp = ui.interact(right_stage, ui.id().with("stage"), Sense::click_and_drag());
                 if stage_resp.drag_started() {
                     if let Some(p) = pointer_pos {
-                        if self.mini_rect.is_positive() && self.mini_rect.contains(p) {
+                        if self.crop_mode && img_rect.contains(p) {
+                            self.cropping = true;
+                            self.crop_start = p;
+                            self.crop_rect = Rect::from_two_pos(p, p);
+                        } else if self.mini_rect.is_positive() && self.mini_rect.contains(p) {
                             self.dragging_minimap = true;
                         } else if img_rect.contains(p) {
                             self.dragging_photo = true;
@@ -448,7 +613,11 @@ impl eframe::App for LumiereNativeApp {
                     }
                 }
                 if stage_resp.dragged() {
-                    if self.dragging_minimap {
+                    if self.cropping {
+                        if let Some(p) = pointer_pos {
+                            self.crop_rect = Rect::from_two_pos(self.crop_start, p);
+                        }
+                    } else if self.dragging_minimap {
                         if let Some(p) = pointer_pos {
                             let rel = (p - self.mini_rect.center()) / self.mini_scale;
                             self.pan = -rel * self.zoom;
@@ -458,17 +627,18 @@ impl eframe::App for LumiereNativeApp {
                     }
                 }
                 if stage_resp.drag_stopped() {
+                    self.cropping = false;
                     self.dragging_photo = false;
                     self.dragging_minimap = false;
                 }
-                if stage_resp.clicked() {
+                if stage_resp.clicked() && !self.crop_mode {
                     if let Some(p) = pointer_pos {
                         if !img_rect.contains(p) && !self.mini_rect.contains(p) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     }
                 }
-                if stage_resp.double_clicked() {
+                if stage_resp.double_clicked() && !self.crop_mode {
                     self.fit_mode = !self.fit_mode;
                     if !self.fit_mode {
                         self.zoom = 1.0;
@@ -476,7 +646,7 @@ impl eframe::App for LumiereNativeApp {
                     self.pan = Vec2::ZERO;
                 }
 
-                // Floating Close & Bottom Picasa Capsule
+                // Floating Close & Bottom Picasa Dock (Caption + Capsule + Filmstrip)
                 if self.hud_alpha > 0.02 {
                     let close_rect = Rect::from_min_size(Pos2::new(stage.right() - 46.0, 16.0), Vec2::splat(30.0));
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(close_rect), |ui| {
@@ -485,13 +655,14 @@ impl eframe::App for LumiereNativeApp {
                         }
                     });
 
-                    // Caption + Capsule (exact match to Python/Picasa glass bar)
-                    let cap_w = 576.0_f32.min(stage.width() - 32.0);
-                    let dock_h = if self.files.len() > 1 { 88.0 } else { 66.0 };
+                    let cap_w = 592.0_f32.min(stage.width() - 32.0);
+                    let strip_visible = self.show_filmstrip && !self.files.is_empty();
+                    let dock_h = if strip_visible { 148.0 } else { 76.0 };
                     let dock_rect = Rect::from_center_size(
-                        Pos2::new(stage.center().x, stage.bottom() - dock_h * 0.5 - 14.0),
+                        Pos2::new(stage.center().x, stage.bottom() - dock_h * 0.5 - 12.0),
                         Vec2::new(680.0_f32.min(stage.width() - 32.0), dock_h),
                     );
+
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dock_rect), |ui| {
                         ui.vertical_centered(|ui| {
                             if let Some(p) = self.files.get(self.index) {
@@ -499,7 +670,7 @@ impl eframe::App for LumiereNativeApp {
                                 let cap = format!("{} ({} x {})  ·  {} / {}", name, self.current_size[0], self.current_size[1], self.index + 1, self.files.len());
                                 ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * self.hud_alpha) as u8)));
                             }
-                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 26.0), Vec2::new(cap_w, 50.0));
+                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 27.0), Vec2::new(cap_w, 50.0));
                             draw_superellipse_gradient(
                                 ui.painter(),
                                 bar_rect,
@@ -512,11 +683,11 @@ impl eframe::App for LumiereNativeApp {
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 5.0))), |ui| {
                                 ui.horizontal_centered(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    if picasa_button(ui, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out (-)", self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom / 1.25).max(0.05);
                                     }
-                                    if picasa_button(ui, IconKind::Plus, Vec2::new(30.0, 30.0), "Zoom In", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, IconKind::Plus, Vec2::new(30.0, 30.0), "Zoom In (+)", self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom * 1.25).min(20.0);
                                     }
@@ -534,7 +705,7 @@ impl eframe::App for LumiereNativeApp {
                                                 .color(Color32::from_rgba_unmultiplied(203, 213, 225, (240.0 * self.hud_alpha) as u8)),
                                         ),
                                     );
-                                    if picasa_button(ui, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous (A / Left)", self.hud_alpha).clicked() && !self.files.is_empty() {
                                         let prev = (self.index + self.files.len() - 1) % self.files.len();
                                         self.go_to(prev);
                                     }
@@ -543,7 +714,7 @@ impl eframe::App for LumiereNativeApp {
                                         self.slideshow = !self.slideshow;
                                         self.last_slide = Instant::now();
                                     }
-                                    if picasa_button(ui, IconKind::Next, Vec2::new(34.0, 30.0), "Next", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, IconKind::Next, Vec2::new(34.0, 30.0), "Next (D / Right)", self.hud_alpha).clicked() && !self.files.is_empty() {
                                         self.go_to((self.index + 1) % self.files.len());
                                     }
                                     if picasa_button(ui, IconKind::RotLeft, Vec2::new(32.0, 30.0), "Rotate Left ([)", self.hud_alpha).clicked() {
@@ -574,8 +745,9 @@ impl eframe::App for LumiereNativeApp {
                                             self.compare_tex = None;
                                         }
                                     }
-                                    if picasa_button(ui, IconKind::Crop(false), Vec2::new(32.0, 30.0), "Crop (Python build)", self.hud_alpha).clicked() {
-                                        self.show_toast("Crop available in Python build (run_viewer.bat)");
+                                    if picasa_button(ui, IconKind::Crop(self.crop_mode), Vec2::new(32.0, 30.0), "Crop (X)", self.hud_alpha).clicked() {
+                                        self.crop_mode = !self.crop_mode;
+                                        self.crop_rect = Rect::NOTHING;
                                     }
                                     if picasa_button(ui, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), "Info (I)", self.hud_alpha).clicked() {
                                         self.show_info = !self.show_info;
@@ -590,6 +762,57 @@ impl eframe::App for LumiereNativeApp {
                                     }
                                 });
                             });
+
+                            if strip_visible {
+                                let strip_rect = Rect::from_center_size(
+                                    Pos2::new(dock_rect.center().x, bar_rect.bottom() + 40.0),
+                                    Vec2::new(dock_rect.width(), 68.0),
+                                );
+                                draw_superellipse_gradient(
+                                    ui.painter(),
+                                    strip_rect,
+                                    3.6,
+                                    Color32::from_rgba_unmultiplied(18, 18, 22, (215.0 * self.hud_alpha) as u8),
+                                    Color32::from_rgba_unmultiplied(14, 14, 18, (225.0 * self.hud_alpha) as u8),
+                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (34.0 * self.hud_alpha) as u8)),
+                                    128,
+                                );
+                                let max_vis = ((strip_rect.width() - 16.0) / 80.0).floor().max(1.0) as usize;
+                                let half = max_vis / 2;
+                                let start = self.index.saturating_sub(half);
+                                let end = (start + max_vis).min(self.files.len());
+                                let start = end.saturating_sub(max_vis);
+                                let count = end - start;
+                                let total_w = count as f32 * 80.0 - 6.0;
+                                let mut x = strip_rect.center().x - total_w * 0.5;
+                                let y = strip_rect.center().y - 26.0;
+                                let mut clicked_idx = None;
+                                for i in start..end {
+                                    let path = self.files[i].clone();
+                                    let trect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(74.0, 52.0));
+                                    ui.painter().rect_filled(trect, 3.0, Color32::from_rgba_unmultiplied(32, 32, 38, (220.0 * self.hud_alpha) as u8));
+                                    if let Some(ttex) = self.thumb_texs.get(&path) {
+                                        ui.painter().image(ttex.id(), trect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_white_alpha((255.0 * self.hud_alpha) as u8));
+                                    } else {
+                                        self.loader.request(path.clone(), true);
+                                    }
+                                    if i != self.index {
+                                        ui.painter().rect_filled(trect, 3.0, Color32::from_rgba_unmultiplied(0, 0, 0, (85.0 * self.hud_alpha) as u8));
+                                    } else {
+                                        ui.painter().rect_stroke(trect, 3.0, Stroke::new(2.0_f32, Color32::from_white_alpha((255.0 * self.hud_alpha) as u8)), egui::StrokeKind::Inside);
+                                    }
+                                    if self.store.get(&path).starred {
+                                        ui.painter().circle_filled(Pos2::new(trect.right() - 7.0, trect.top() + 7.0), 3.5, Color32::from_rgba_unmultiplied(250, 204, 21, (255.0 * self.hud_alpha) as u8));
+                                    }
+                                    if ui.interact(trect, ui.id().with(("thumb", i)), Sense::click()).clicked() {
+                                        clicked_idx = Some(i);
+                                    }
+                                    x += 80.0;
+                                }
+                                if let Some(ci) = clicked_idx {
+                                    self.go_to(ci);
+                                }
+                            }
                         });
                     });
                 }
@@ -624,6 +847,8 @@ impl eframe::App for LumiereNativeApp {
                     }
                 }
             });
+
+        self.handle_keys(ctx, cur_img_rect);
     }
 }
 
