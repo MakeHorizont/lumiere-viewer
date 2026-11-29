@@ -194,40 +194,35 @@ class PicasaButton(QPushButton):
     def _paint_rotate(
         self, p: QPainter, cx: float, cy: float, fg: QColor, cw: bool
     ) -> None:
-        pen = QPen(fg, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        pen = QPen(fg, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         arc_r = 5.5
         rect = QRectF(cx - arc_r, cy - arc_r, arc_r * 2, arc_r * 2)
+
         if cw:
-            p.drawArc(rect, 90 * 16, -260 * 16)
-            ax, ay = (
-                cx + arc_r * math.cos(math.radians(10)),
-                cy - arc_r * math.sin(math.radians(10)),
-            )
-            head = QPolygonF(
-                [
-                    QPointF(ax + 2.5, ay - 1.5),
-                    QPointF(ax - 1.5, ay + 2.8),
-                    QPointF(ax - 3.0, ay - 2.2),
-                ]
-            )
+            # Arc ends at 35 deg (top-right), sweeping 255 deg CCW
+            end_deg = 35.0
+            p.drawArc(rect, int(end_deg * 16), 255 * 16)
+            rad = math.radians(end_deg)
+            tx, ty = math.sin(rad), math.cos(rad)
         else:
-            p.drawArc(rect, 90 * 16, 260 * 16)
-            ax, ay = (
-                cx - arc_r * math.cos(math.radians(10)),
-                cy - arc_r * math.sin(math.radians(10)),
-            )
-            head = QPolygonF(
-                [
-                    QPointF(ax - 2.5, ay - 1.5),
-                    QPointF(ax + 1.5, ay + 2.8),
-                    QPointF(ax + 3.0, ay - 2.2),
-                ]
-            )
+            # Mirror: ends at 145 deg (top-left), sweeping -255 deg
+            end_deg = 145.0
+            p.drawArc(rect, int(end_deg * 16), -255 * 16)
+            rad = math.radians(end_deg)
+            tx, ty = -math.sin(rad), -math.cos(rad)
+
+        ax = cx + arc_r * math.cos(rad)
+        ay = cy - arc_r * math.sin(rad)
+        nx, ny = -ty, tx
+        tip = QPointF(ax + tx * 3.2, ay + ty * 3.2)
+        b1 = QPointF(ax - tx * 1.4 + nx * 3.0, ay - ty * 1.4 + ny * 3.0)
+        b2 = QPointF(ax - tx * 1.4 - nx * 3.0, ay - ty * 1.4 - ny * 3.0)
+
         p.setBrush(fg)
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon(head)
+        p.drawPolygon(QPolygonF([tip, b1, b2]))
 
     def _paint_flip(self, p: QPainter, cx: float, cy: float, fg: QColor) -> None:
         p.setPen(QPen(fg, 1.4))

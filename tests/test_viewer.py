@@ -146,6 +146,29 @@ class TestLumiereViewer(unittest.TestCase):
         win._canvas.mouseMoveEvent(ev_move)
         win._canvas.mouseReleaseEvent(ev_rel)
         self.assertGreater(win._canvas._pan.x(), 30.0)
+        # Layout-independent navigation with A / D and Ф / В
+        from PySide6.QtGui import QKeyEvent
+
+        cur_idx = win._index
+        win.keyPressEvent(
+            QKeyEvent(
+                QKeyEvent.Type.KeyPress,
+                Qt.Key.Key_D,
+                Qt.KeyboardModifier.NoModifier,
+                "в",
+            )
+        )
+        self.assertEqual(win._index, (cur_idx + 1) % 3)
+        win.keyPressEvent(
+            QKeyEvent(
+                QKeyEvent.Type.KeyPress,
+                Qt.Key.Key_A,
+                Qt.KeyboardModifier.NoModifier,
+                "ф",
+            )
+        )
+        self.assertEqual(win._index, cur_idx)
+
         self.assertTrue(bool(win.windowFlags() & win.windowFlags().FramelessWindowHint))
         win.close()
 

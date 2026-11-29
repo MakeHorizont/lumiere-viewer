@@ -477,6 +477,10 @@ class LumiereWindow(QMainWindow):
         bindings = [
             ("Left", self.prev_media),
             ("Right", self.next_media),
+            ("PgUp", self.prev_media),
+            ("PgDown", self.next_media),
+            ("A", self.prev_media),
+            ("D", self.next_media),
             ("Space", self._on_space),
             ("Escape", self._on_escape),
             ("F", self.toggle_fullscreen),
@@ -505,6 +509,20 @@ class LumiereWindow(QMainWindow):
         for key, fn in bindings:
             sc = QShortcut(QKeySequence(key), self)
             sc.activated.connect(fn)
+
+    def keyPressEvent(self, event) -> None:
+        # Layout-independent A/D and Russian Ф/В navigation
+        vk = event.nativeVirtualKey()
+        txt = event.text().lower()
+        if vk == 0x41 or txt in ("a", "ф"):
+            self.prev_media()
+            event.accept()
+            return
+        if vk == 0x44 or txt in ("d", "в"):
+            self.next_media()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def eventFilter(self, obj, event) -> bool:
         et = event.type()
