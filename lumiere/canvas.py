@@ -29,6 +29,7 @@ class ImageCanvas(QWidget):
         super().__init__(parent)
         self._pixmap: QPixmap | None = None
         self._movie: QMovie | None = None
+        self._error_text: str = ""
         self._rotation = 0  # 0, 90, 180, 270
         self._flip_h = False
 
@@ -43,6 +44,13 @@ class ImageCanvas(QWidget):
     def clear(self) -> None:
         self._stop_movie()
         self._pixmap = None
+        self._error_text = ""
+        self.update()
+
+    def set_error(self, msg: str) -> None:
+        self._stop_movie()
+        self._pixmap = None
+        self._error_text = msg
         self.update()
 
     def _stop_movie(self) -> None:
@@ -53,6 +61,7 @@ class ImageCanvas(QWidget):
 
     def set_image(self, pixmap: QPixmap, path: Path | None = None) -> None:
         self._stop_movie()
+        self._error_text = ""
         self._pixmap = pixmap
         self._rotation = 0
         self._flip_h = False
@@ -61,7 +70,7 @@ class ImageCanvas(QWidget):
 
         if path and path.suffix.lower() in (".gif", ".webp"):
             movie = QMovie(str(path))
-            if movie.isValid() and movie.frameCount() > 1:
+            if movie.isValid() and movie.frameCount() != 1:
                 self._movie = movie
                 self._movie.frameChanged.connect(self._on_movie_frame)
                 self._movie.start()
@@ -237,9 +246,13 @@ class ImageCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         if not self._pixmap or self._pixmap.isNull():
-            painter.setPen(QColor(150, 150, 160))
+            painter.setPen(
+                QColor(220, 120, 120) if self._error_text else QColor(150, 150, 160)
+            )
             painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "Drop image or video here"
+                self.rect(),
+                Qt.AlignmentFlag.AlignCenter,
+                self._error_text or "Drop image here",
             )
             return
 

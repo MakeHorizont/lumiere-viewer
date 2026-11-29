@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QDragEnterEvent,
     QDropEvent,
     QKeySequence,
@@ -38,7 +39,7 @@ from PySide6.QtWidgets import (
 from .canvas import ImageCanvas
 from .filmstrip import FilmstripWidget
 from .info_panel import InfoPanel
-from .media_loader import MediaCache, extract_metadata, scan_media_folder
+from .media_loader import MediaCache, MediaMetadata
 from .picasa_hud import PicasaButton, PicasaCapsule
 
 
@@ -63,12 +64,15 @@ def _send_to_recycle_bin(path: Path) -> bool:
     FO_DELETE = 0x0003
     FOF_ALLOWUNDO = 0x0040
     FOF_NOCONFIRMATION = 0x0010
+    p_str = str(path.resolve())
+    if len(p_str) >= 248 and not p_str.startswith("\\\\?\\"):
+        p_str = "\\\\?\\" + p_str
     op = SHFILEOPSTRUCTW()
     op.wFunc = FO_DELETE
-    op.pFrom = str(path) + "\0\0"
+    op.pFrom = p_str + "\0\0"
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION
     res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
-    return res == 0
+    return res == 0 and not bool(op.fAnyOperationsAborted)
 
 
 class LumiereWindow(QMainWindow):
@@ -82,17 +86,18 @@ class LumiereWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
 
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            self.setGeometry(screen.availableGeometry())
-        else:
-            self.resize(1280, 800)
+        self._fit_to_active_screen()
 
         self._cache = MediaCache()
         self._cache.image_loaded.connect(self._on_async_image_loaded)
+        self._cache.image_failed.connect(self._on_async_image_failed)
+        self._cache.folder_scanned.connect(self._on_folder_scanned)
+        self._cache.metadata_loaded.connect(self._on_metadata_loaded)
 
         self._files: list[Path] = []
         self._index: int = -1
+        self._scan_gen: int = 0
+        self._pending_target: Path | None = None
         self._show_filmstrip = True
         self._dock_pinned = False
         self._slideshow_active = False
@@ -426,13 +431,64 @@ class LumiereWindow(QMainWindow):
         if path:
             self.open_path(Path(path))
 
-    def open_path(self, path: Path) -> None:
-        files, idx = scan_media_folder(path)
-        self._files = files
-        self._filmstrip.set_files(files, idx)
-        if idx >= 0:
-            self.go_to_index(idx)
+    def _fit_to_active_screen(self) -> None:
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.availableGeometry())
         else:
+            self.resize(1280, 800)
+
+    def open_from_ipc(self, path_str: str) -> None:
+        p = Path(path_str)
+        if p.exists():
+            self._fit_to_active_screen()
+            self.open_path(p)
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+    def open_path(self, path: Path) -> None:
+        path = path.resolve()
+        self._pending_target = path if path.is_file() else None
+        if path.is_file():
+            # Immediately display target without waiting for 10k-file folder scan
+            self._files = [path]
+            self._index = 0
+            self._filmstrip.set_files(self._files, 0)
+            self.go_to_index(0)
+        else:
+            self._files = []
+            self._index = -1
+            self._canvas.clear()
+            self._lbl_caption.setText("Scanning folder...")
+        self._scan_gen = self._cache.scan_folder_async(path)
+
+    def _on_folder_scanned(self, gen: int, files: list, idx: int) -> None:
+        if gen != self._scan_gen:
+            return
+        self._files = files
+        if idx >= 0 and files:
+            self._filmstrip.set_files(files, idx)
+            # Only re-navigate if index/path changed or nothing was shown yet
+            cur_path = self._pending_target
+            if cur_path and cur_path in files:
+                self._index = files.index(cur_path)
+                self._filmstrip.set_current_index(self._index)
+                self._lbl_caption.setText(
+                    f"{cur_path.name}  ·  {self._index + 1} / {len(files)}"
+                )
+                neighbors = [
+                    files[(self._index + d) % len(files)]
+                    for d in (-1, 1, 2)
+                    if len(files) > 1
+                ]
+                self._cache.prefetch(neighbors)
+                self._position_floating()
+            else:
+                self.go_to_index(idx)
+        else:
+            self._index = -1
+            self._filmstrip.set_files([], -1)
             self._canvas.clear()
             self._lbl_caption.setText("No supported images found")
             self._reveal_hud(keep_open=True)
@@ -466,7 +522,7 @@ class LumiereWindow(QMainWindow):
         self._position_floating()
         self._reveal_hud(keep_open=False)
         if self._info_panel.isVisible():
-            self._info_panel.set_metadata(extract_metadata(path))
+            self._cache.request_metadata(path)
 
     def _on_async_image_loaded(self, key: str, pm) -> None:
         if 0 <= self._index < len(self._files) and str(self._files[self._index]) == key:
@@ -476,6 +532,19 @@ class LumiereWindow(QMainWindow):
                 f"{path.name} ({pm.width()} x {pm.height()})  ·  {self._index + 1} / {len(self._files)}"
             )
             self._position_floating()
+
+    def _on_async_image_failed(self, key: str, err: str) -> None:
+        if 0 <= self._index < len(self._files) and str(self._files[self._index]) == key:
+            self._canvas.set_error(err)
+            self._show_toast(err)
+
+    def _on_metadata_loaded(self, key: str, meta: MediaMetadata) -> None:
+        if (
+            self._info_panel.isVisible()
+            and 0 <= self._index < len(self._files)
+            and str(self._files[self._index]) == key
+        ):
+            self._info_panel.set_metadata(meta)
 
     def prev_media(self) -> None:
         if self._files:
@@ -492,7 +561,7 @@ class LumiereWindow(QMainWindow):
         show = not self._info_panel.isVisible()
         self._info_panel.setVisible(show)
         if show and 0 <= self._index < len(self._files):
-            self._info_panel.set_metadata(extract_metadata(self._files[self._index]))
+            self._cache.request_metadata(self._files[self._index])
         QTimer.singleShot(0, self._position_floating)
 
     def toggle_filmstrip(self) -> None:
@@ -536,14 +605,21 @@ class LumiereWindow(QMainWindow):
         if not (0 <= self._index < len(self._files)):
             return
         target = self._files[self._index]
+        prompt = (
+            f"Move '{target.name}' to Recycle Bin?"
+            if os.name == "nt"
+            else f"Permanently delete '{target.name}'?"
+        )
         ans = QMessageBox.question(
             self,
             "Delete File",
-            f"Move '{target.name}' to Recycle Bin?",
+            prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
+        # Stop active QMovie / release file handle before OS deletion
+        self._canvas.clear()
         if _send_to_recycle_bin(target):
             self._cache.invalidate(target)
             self._files.pop(self._index)
@@ -557,3 +633,7 @@ class LumiereWindow(QMainWindow):
                 self._filmstrip.set_files(self._files, new_idx)
                 self.go_to_index(new_idx)
             self._show_toast(f"Deleted {target.name}")
+
+    def closeEvent(self, event) -> None:
+        self._cache.shutdown()
+        super().closeEvent(event)

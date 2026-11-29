@@ -141,21 +141,22 @@ class FilmstripWidget(QWidget):
             painter.setClipRect(rect)
             painter.fillRect(rect, QColor(32, 32, 38))
 
-            pm: QPixmap | None = self._cache.get_thumb(
-                path, QSize(self.THUMB_W, self.THUMB_H)
-            )
+            dpr = max(1.0, self.devicePixelRatioF())
+            req_size = QSize(int(self.THUMB_W * dpr), int(self.THUMB_H * dpr))
+            pm: QPixmap | None = self._cache.get_thumb(path, req_size)
             if pm and not pm.isNull():
+                phys_w = int(self.THUMB_W * dpr)
+                phys_h = int(self.THUMB_H * dpr)
                 scaled = pm.scaled(
-                    self.THUMB_W,
-                    self.THUMB_H,
+                    phys_w,
+                    phys_h,
                     Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                     Qt.TransformationMode.SmoothTransformation,
                 )
-                sx = (scaled.width() - self.THUMB_W) // 2
-                sy = (scaled.height() - self.THUMB_H) // 2
-                painter.drawPixmap(
-                    rect, scaled, QRect(sx, sy, self.THUMB_W, self.THUMB_H)
-                )
+                scaled.setDevicePixelRatio(dpr)
+                sx = (scaled.width() - phys_w) // 2
+                sy = (scaled.height() - phys_h) // 2
+                painter.drawPixmap(rect, scaled, QRect(sx, sy, phys_w, phys_h))
 
             painter.restore()
 

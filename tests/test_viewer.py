@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -13,7 +15,9 @@ from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
+from lumiere.ipc import SingleInstanceServer
 from lumiere.media_loader import (
+    MediaCache,
     extract_metadata,
     generate_thumbnail,
     load_qimage_fast,
@@ -77,24 +81,73 @@ class TestLumiereViewer(unittest.TestCase):
 
     def test_formats_load_and_thumbnails(self) -> None:
         for p in (self.png_path, self.webp_path, self.svg_path):
-            qimg = load_qimage_fast(p)
-            self.assertFalse(qimg.isNull(), f"Failed to load {p.name}")
+            qimg, err = load_qimage_fast(p)
+            self.assertFalse(qimg.isNull(), f"Failed to load {p.name}: {err}")
             thumb = generate_thumbnail(p, QSize(96, 68))
             self.assertFalse(thumb.isNull(), f"Failed thumbnail for {p.name}")
             meta = extract_metadata(p)
             self.assertEqual(meta.kind, "Image")
 
         if self.avif_path.exists() and self.avif_path.stat().st_size > 0:
-            qimg = load_qimage_fast(self.avif_path)
+            qimg, _ = load_qimage_fast(self.avif_path)
             self.assertFalse(qimg.isNull(), "Failed to load AVIF")
+
+    def test_corrupt_file_and_byte_lru(self) -> None:
+        sub = self.tmpdir / "corrupt_dir"
+        sub.mkdir(exist_ok=True)
+        corrupt = sub / "broken.png"
+        corrupt.write_bytes(b"not-an-image")
+        qimg, err = load_qimage_fast(corrupt)
+        self.assertTrue(qimg.isNull())
+        self.assertTrue(len(err) > 0)
+
+        cache = MediaCache(max_image_bytes=200_000)
+        failed_msgs: list[str] = []
+        cache.image_failed.connect(lambda _k, m: failed_msgs.append(m))
+        cache.get_image(corrupt)
+        for _ in range(100):
+            self.app.processEvents()
+            if failed_msgs:
+                break
+            time.sleep(0.015)
+        self.assertEqual(len(failed_msgs), 1)
+        corrupt.unlink(missing_ok=True)
+
+    def test_single_instance_ipc(self) -> None:
+        received: list[str] = []
+        srv = SingleInstanceServer()
+        srv.open_requested.connect(received.append)
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; from PySide6.QtCore import QCoreApplication; "
+                    "from lumiere.ipc import try_send_to_existing; "
+                    "app = QCoreApplication(sys.argv); "
+                    "sys.exit(0 if try_send_to_existing(sys.argv[1], 1000) else 1)"
+                ),
+                str(self.png_path),
+            ],
+        )
+        for _ in range(150):
+            self.app.processEvents()
+            if received and proc.poll() is not None:
+                break
+            time.sleep(0.015)
+        rc = proc.wait(timeout=5)
+        self.assertEqual(rc, 0)
+        self.assertEqual(received, [str(self.png_path)])
+        srv.close()
 
     def test_window_navigation_drag_and_hotkeys(self) -> None:
         win = LumiereWindow(self.png_path)
         win.show()
-        for _ in range(50):
+        for _ in range(100):
             self.app.processEvents()
-            if win._canvas.current_pixmap() is not None:
+            if win._canvas.current_pixmap() is not None and len(win._files) >= 3:
                 break
+            time.sleep(0.015)
         self.assertIsNotNone(win._canvas.current_pixmap())
         self.assertEqual(win._index, 1)
 
