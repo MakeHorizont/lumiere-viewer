@@ -224,12 +224,20 @@ pub fn picasa_button(
             let border = Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 78 } else { 44 });
             draw_superellipse_gradient(p, rect.shrink(0.5), 2.9, a(top), a(bot), Stroke::new(1.0_f32, a(border)), 64);
 
-            // Subtle upper glass sheen
+            // Subtle upper glass sheen shaped as soft superellipse so it never pokes corners
             let sheen = Rect::from_min_max(
-                Pos2::new(rect.left() + 3.0, rect.top() + 1.5),
-                Pos2::new(rect.right() - 3.0, rect.top() + rect.height() * 0.44),
+                Pos2::new(rect.left() + 2.5, rect.top() + 1.5),
+                Pos2::new(rect.right() - 2.5, rect.top() + rect.height() * 0.43),
             );
-            p.rect_filled(sheen, 4.0, a(Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 18 } else { 11 })));
+            draw_superellipse_gradient(
+                p,
+                sheen,
+                2.8,
+                a(Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 20 } else { 13 })),
+                a(Color32::from_rgba_unmultiplied(255, 255, 255, 0)),
+                Stroke::NONE,
+                32,
+            );
 
             let c = rect.center();
             let fg = a(Color32::from_rgba_unmultiplied(245, 246, 250, if hovered { 250 } else { 220 }));

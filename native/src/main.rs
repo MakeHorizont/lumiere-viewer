@@ -80,10 +80,13 @@ struct LumiereNativeApp {
     show_filmstrip: bool,
     error_msg: Option<String>,
     toast: Option<(String, Instant)>,
+    screenshot_out: Option<PathBuf>,
+    frames_rendered: u32,
+    screenshot_requested: bool,
 }
 
 impl LumiereNativeApp {
-    fn new(initial: Option<PathBuf>) -> Self {
+    fn new(initial: Option<PathBuf>, screenshot_out: Option<PathBuf>) -> Self {
         let mut app = Self {
             files: Vec::new(),
             index: 0,
@@ -115,6 +118,9 @@ impl LumiereNativeApp {
             show_filmstrip: true,
             error_msg: None,
             toast: None,
+            screenshot_out,
+            frames_rendered: 0,
+            screenshot_requested: false,
         };
         if let Some(p) = initial {
             app.open_path(&p);
@@ -655,9 +661,9 @@ impl eframe::App for LumiereNativeApp {
                         }
                     });
 
-                    let cap_w = 640.0_f32.min(stage.width() - 32.0);
+                    let cap_w = 614.0_f32.min(stage.width() - 32.0);
                     let strip_visible = self.show_filmstrip && !self.files.is_empty();
-                    let dock_h = if strip_visible { 150.0 } else { 78.0 };
+                    let dock_h = if strip_visible { 156.0 } else { 84.0 };
                     let dock_rect = Rect::from_center_size(
                         Pos2::new(stage.center().x, stage.bottom() - dock_h * 0.5 - 12.0),
                         Vec2::new(680.0_f32.min(stage.width() - 32.0), dock_h),
@@ -668,19 +674,19 @@ impl eframe::App for LumiereNativeApp {
                             if let Some(p) = self.files.get(self.index) {
                                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                                 let cap = format!("{} ({} x {})  ·  {} / {}", name, self.current_size[0], self.current_size[1], self.index + 1, self.files.len());
-                                ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (230.0 * self.hud_alpha) as u8)));
+                                ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (235.0 * self.hud_alpha) as u8)));
                             }
-                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 28.0), Vec2::new(cap_w, 52.0));
+                            let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 29.0), Vec2::new(cap_w, 52.0));
                             draw_superellipse_gradient(
                                 ui.painter(),
                                 bar_rect,
                                 2.6,
-                                Color32::from_rgba_unmultiplied(44, 46, 54, (228.0 * self.hud_alpha) as u8),
-                                Color32::from_rgba_unmultiplied(20, 21, 26, (238.0 * self.hud_alpha) as u8),
-                                Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (52.0 * self.hud_alpha) as u8)),
+                                Color32::from_rgba_unmultiplied(42, 44, 52, (226.0 * self.hud_alpha) as u8),
+                                Color32::from_rgba_unmultiplied(20, 21, 26, (236.0 * self.hud_alpha) as u8),
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * self.hud_alpha) as u8)),
                                 128,
                             );
-                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 5.0))), |ui| {
+                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 6.0))), |ui| {
                                 ui.horizontal_centered(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     if picasa_button(ui, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out (-)", self.hud_alpha).clicked() {
@@ -849,11 +855,76 @@ impl eframe::App for LumiereNativeApp {
             });
 
         self.handle_keys(ctx, cur_img_rect);
+
+        if let Some(out_path) = self.screenshot_out.clone() {
+            self.frames_rendered += 1;
+            let mut saved = false;
+            ctx.input(|i| {
+                for ev in &i.events {
+                    if let egui::Event::Screenshot { image, .. } = ev {
+                        let rgba = image::RgbaImage::from_raw(
+                            image.size[0] as u32,
+                            image.size[1] as u32,
+                            image.as_raw().to_vec(),
+                        );
+                        if let Some(buf) = rgba {
+                            let _ = buf.save(&out_path);
+                        }
+                        saved = true;
+                    }
+                }
+            });
+            if saved {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.screenshot_requested
+                && (self.current_tex.is_some() || self.frames_rendered > 30)
+                && self.frames_rendered >= 6
+            {
+                self.screenshot_requested = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
+fn install_system_font(ctx: &egui::Context) {
+    #[cfg(windows)]
+    {
+        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "segoeui".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "segoeui".to_owned());
+            ctx.set_fonts(fonts);
+        }
     }
 }
 
 fn main() -> eframe::Result<()> {
-    let initial = std::env::args_os().nth(1).map(PathBuf::from);
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut initial: Option<PathBuf> = None;
+    let mut screenshot_out: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--screenshot" && i + 1 < args.len() {
+            screenshot_out = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else {
+            if initial.is_none() {
+                initial = Some(PathBuf::from(&args[i]));
+            }
+            i += 1;
+        }
+    }
+
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_transparent(true)
@@ -864,6 +935,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Lumiere Viewer",
         opts,
-        Box::new(move |_cc| Ok(Box::new(LumiereNativeApp::new(initial)))),
+        Box::new(move |cc| {
+            install_system_font(&cc.egui_ctx);
+            Ok(Box::new(LumiereNativeApp::new(initial, screenshot_out)))
+        }),
     )
 }
