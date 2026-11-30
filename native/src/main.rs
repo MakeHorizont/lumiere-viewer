@@ -7,7 +7,7 @@ mod sidecar;
 use eframe::egui::{
     self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
-use hud::{draw_superellipse_gradient, picasa_button, IconKind};
+use hud::{draw_superellipse_panel, picasa_button, HudAtlas, IconKind};
 use loader::{scan_folder, AsyncLoader};
 use sidecar::{FolderStateStore, ImageState};
 use std::collections::HashMap;
@@ -78,11 +78,12 @@ struct LumiereNativeApp {
     last_hud_activity: Instant,
     show_info: bool,
     show_filmstrip: bool,
+    atlas: Option<HudAtlas>,
     error_msg: Option<String>,
     toast: Option<(String, Instant)>,
     screenshot_out: Option<PathBuf>,
     frames_rendered: u32,
-    screenshot_requested: bool,
+    screenshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl LumiereNativeApp {
@@ -116,11 +117,12 @@ impl LumiereNativeApp {
             last_hud_activity: Instant::now(),
             show_info: false,
             show_filmstrip: true,
+            atlas: None,
             error_msg: None,
             toast: None,
             screenshot_out,
             frames_rendered: 0,
-            screenshot_requested: false,
+            screenshot_done: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         if let Some(p) = initial {
             app.open_path(&p);
@@ -478,6 +480,9 @@ impl eframe::App for LumiereNativeApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_loader(ctx);
+        if self.atlas.is_none() {
+            self.atlas = Some(HudAtlas::build(ctx, 614, 52));
+        }
 
         if self.slideshow && self.last_slide.elapsed() >= Duration::from_secs(3) {
             self.last_slide = Instant::now();
@@ -654,11 +659,12 @@ impl eframe::App for LumiereNativeApp {
                     self.pan = Vec2::ZERO;
                 }
 
-                // Floating Close & Bottom Picasa Dock (Caption + Capsule + Filmstrip)
+                // Floating Close & Bottom Picasa Dock (Caption + 4x SSAA Capsule + Filmstrip)
                 if self.hud_alpha > 0.02 {
+                    let mut atlas = self.atlas.take().expect("atlas initialized");
                     let close_rect = Rect::from_min_size(Pos2::new(stage.right() - 46.0, 16.0), Vec2::splat(30.0));
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(close_rect), |ui| {
-                        if picasa_button(ui, IconKind::Close, Vec2::splat(30.0), "Close (Esc)", self.hud_alpha).clicked() {
+                        if picasa_button(ui, &mut atlas, IconKind::Close, Vec2::splat(30.0), "Close (Esc)", self.hud_alpha).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
@@ -679,27 +685,24 @@ impl eframe::App for LumiereNativeApp {
                                 ui.label(egui::RichText::new(cap).size(12.0).color(Color32::from_rgba_unmultiplied(255, 255, 255, (235.0 * self.hud_alpha) as u8)));
                             }
                             let bar_rect = Rect::from_center_size(Pos2::new(dock_rect.center().x, ui.cursor().top() + 29.0), Vec2::new(cap_w, 52.0));
-                            draw_superellipse_gradient(
-                                ui.painter(),
+                            ui.painter().image(
+                                atlas.capsule_tex().id(),
                                 bar_rect,
-                                2.6,
-                                Color32::from_rgba_unmultiplied(42, 44, 52, (226.0 * self.hud_alpha) as u8),
-                                Color32::from_rgba_unmultiplied(20, 21, 26, (236.0 * self.hud_alpha) as u8),
-                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (42.0 * self.hud_alpha) as u8)),
-                                128,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE.linear_multiply(self.hud_alpha),
                             );
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 6.0))), |ui| {
                                 ui.horizontal_centered(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    if picasa_button(ui, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out (-)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out (-)", self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom / 1.25).max(0.05);
                                     }
-                                    if picasa_button(ui, IconKind::Plus, Vec2::new(30.0, 30.0), "Zoom In (+)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Plus, Vec2::new(30.0, 30.0), "Zoom In (+)", self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom * 1.25).min(20.0);
                                     }
-                                    if picasa_button(ui, IconKind::Actual11, Vec2::new(34.0, 30.0), "1:1 (1)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Actual11, Vec2::new(34.0, 30.0), "1:1 (1)", self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = 1.0;
                                         self.pan = Vec2::ZERO;
@@ -710,38 +713,38 @@ impl eframe::App for LumiereNativeApp {
                                         egui::Label::new(
                                             egui::RichText::new(z_txt)
                                                 .size(11.0)
-                                                .color(Color32::from_rgba_unmultiplied(203, 213, 225, (240.0 * self.hud_alpha) as u8)),
+                                                .color(Color32::from_rgba_unmultiplied(203, 213, 225, 240).linear_multiply(self.hud_alpha)),
                                         ),
                                     );
-                                    if picasa_button(ui, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous (A / Left)", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous (A / Left)", self.hud_alpha).clicked() && !self.files.is_empty() {
                                         let prev = (self.index + self.files.len() - 1) % self.files.len();
                                         self.go_to(prev);
                                     }
                                     let play_kind = if self.slideshow { IconKind::Pause } else { IconKind::Play };
-                                    if picasa_button(ui, play_kind, Vec2::new(38.0, 38.0), "Slideshow (S)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, play_kind, Vec2::new(38.0, 38.0), "Slideshow (S)", self.hud_alpha).clicked() {
                                         self.slideshow = !self.slideshow;
                                         self.last_slide = Instant::now();
                                     }
-                                    if picasa_button(ui, IconKind::Next, Vec2::new(34.0, 30.0), "Next (D / Right)", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Next, Vec2::new(34.0, 30.0), "Next (D / Right)", self.hud_alpha).clicked() && !self.files.is_empty() {
                                         self.go_to((self.index + 1) % self.files.len());
                                     }
-                                    if picasa_button(ui, IconKind::RotLeft, Vec2::new(32.0, 30.0), "Rotate Left ([)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::RotLeft, Vec2::new(32.0, 30.0), "Rotate Left ([)", self.hud_alpha).clicked() {
                                         self.state.rotation = (self.state.rotation - 90).rem_euclid(360);
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, IconKind::RotRight, Vec2::new(32.0, 30.0), "Rotate Right (])", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::RotRight, Vec2::new(32.0, 30.0), "Rotate Right (])", self.hud_alpha).clicked() {
                                         self.state.rotation = (self.state.rotation + 90).rem_euclid(360);
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, IconKind::Flip, Vec2::new(32.0, 30.0), "Flip (H)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Flip, Vec2::new(32.0, 30.0), "Flip (H)", self.hud_alpha).clicked() {
                                         self.state.flip_h = !self.state.flip_h;
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, IconKind::Star(self.state.starred), Vec2::new(32.0, 30.0), "Star (B)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Star(self.state.starred), Vec2::new(32.0, 30.0), "Star (B)", self.hud_alpha).clicked() {
                                         self.state.starred = !self.state.starred;
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, IconKind::Compare(self.compare_active), Vec2::new(32.0, 30.0), "Compare (C)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Compare(self.compare_active), Vec2::new(32.0, 30.0), "Compare (C)", self.hud_alpha).clicked() {
                                         if !self.compare_active {
                                             if let Some(t) = self.current_tex.clone() {
                                                 self.compare_tex = Some(t);
@@ -753,19 +756,19 @@ impl eframe::App for LumiereNativeApp {
                                             self.compare_tex = None;
                                         }
                                     }
-                                    if picasa_button(ui, IconKind::Crop(self.crop_mode), Vec2::new(32.0, 30.0), "Crop (X)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Crop(self.crop_mode), Vec2::new(32.0, 30.0), "Crop (X)", self.hud_alpha).clicked() {
                                         self.crop_mode = !self.crop_mode;
                                         self.crop_rect = Rect::NOTHING;
                                     }
-                                    if picasa_button(ui, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), "Info (I)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), "Info (I)", self.hud_alpha).clicked() {
                                         self.show_info = !self.show_info;
                                     }
-                                    if picasa_button(ui, IconKind::Folder, Vec2::new(32.0, 30.0), "Open (Ctrl+O)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Folder, Vec2::new(32.0, 30.0), "Open (Ctrl+O)", self.hud_alpha).clicked() {
                                         if let Some(p) = rfd::FileDialog::new().pick_file() {
                                             self.open_path(&p);
                                         }
                                     }
-                                    if picasa_button(ui, IconKind::Trash, Vec2::new(32.0, 30.0), "Delete (Del)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Trash, Vec2::new(32.0, 30.0), "Delete (Del)", self.hud_alpha).clicked() {
                                         self.delete_current();
                                     }
                                 });
@@ -776,13 +779,13 @@ impl eframe::App for LumiereNativeApp {
                                     Pos2::new(dock_rect.center().x, bar_rect.bottom() + 40.0),
                                     Vec2::new(dock_rect.width(), 68.0),
                                 );
-                                draw_superellipse_gradient(
+                                draw_superellipse_panel(
                                     ui.painter(),
                                     strip_rect,
                                     3.6,
-                                    Color32::from_rgba_unmultiplied(18, 18, 22, (215.0 * self.hud_alpha) as u8),
-                                    Color32::from_rgba_unmultiplied(14, 14, 18, (225.0 * self.hud_alpha) as u8),
-                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (34.0 * self.hud_alpha) as u8)),
+                                    Color32::from_rgba_unmultiplied(18, 18, 22, 215).linear_multiply(self.hud_alpha),
+                                    Color32::from_rgba_unmultiplied(14, 14, 18, 225).linear_multiply(self.hud_alpha),
+                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34).linear_multiply(self.hud_alpha)),
                                     128,
                                 );
                                 let max_vis = ((strip_rect.width() - 16.0) / 80.0).floor().max(1.0) as usize;
@@ -823,12 +826,13 @@ impl eframe::App for LumiereNativeApp {
                             }
                         });
                     });
+                    self.atlas = Some(atlas);
                 }
 
                 if self.show_info {
                     if let Some(p) = self.files.get(self.index) {
                         let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 280.0, 64.0), Pos2::new(stage.right() - 16.0, 210.0));
-                        draw_superellipse_gradient(
+                        draw_superellipse_panel(
                             ui.painter(),
                             info_rect,
                             3.0,
@@ -854,40 +858,48 @@ impl eframe::App for LumiereNativeApp {
                         ui.painter().text(Pos2::new(stage.center().x, 28.0), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(13.0), Color32::WHITE);
                     }
                 }
-            });
 
-        self.handle_keys(ctx, cur_img_rect);
-
-        if let Some(out_path) = self.screenshot_out.clone() {
-            self.frames_rendered += 1;
-            let mut saved = false;
-            ctx.input(|i| {
-                for ev in &i.events {
-                    if let egui::Event::Screenshot { image, .. } = ev {
-                        let rgba = image::RgbaImage::from_raw(
-                            image.size[0] as u32,
-                            image.size[1] as u32,
-                            image.as_raw().to_vec(),
-                        );
-                        if let Some(buf) = rgba {
-                            let _ = buf.save(&out_path);
+                if let Some(out_path) = self.screenshot_out.clone() {
+                    use std::sync::atomic::Ordering;
+                    if self.screenshot_done.load(Ordering::SeqCst) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.frames_rendered += 1;
+                        if (self.current_tex.is_some() || self.frames_rendered > 30) && self.frames_rendered >= 6 {
+                            let done = self.screenshot_done.clone();
+                            let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                                use eframe::glow::HasContext;
+                                let gl = painter.gl();
+                                let [pw, ph] = info.screen_size_px;
+                                if pw > 0 && ph > 0 {
+                                    let mut raw = vec![0u8; (pw * ph * 4) as usize];
+                                    unsafe {
+                                        gl.read_pixels(0, 0, pw as i32, ph as i32, eframe::glow::RGBA, eframe::glow::UNSIGNED_BYTE, eframe::glow::PixelPackData::Slice(Some(&mut raw)));
+                                    }
+                                    let row_bytes = (pw * 4) as usize;
+                                    let mut flipped = vec![0u8; raw.len()];
+                                    for y in 0..(ph as usize) {
+                                        let src_off = (ph as usize - 1 - y) * row_bytes;
+                                        let dst_off = y * row_bytes;
+                                        flipped[dst_off..dst_off + row_bytes].copy_from_slice(&raw[src_off..src_off + row_bytes]);
+                                    }
+                                    if let Some(buf) = image::RgbaImage::from_raw(pw, ph, flipped) {
+                                        let _ = buf.save(&out_path);
+                                    }
+                                }
+                                done.store(true, Ordering::SeqCst);
+                            });
+                            ui.painter().add(egui::PaintCallback {
+                                rect: screen_rect,
+                                callback: std::sync::Arc::new(cb),
+                            });
                         }
-                        saved = true;
+                        ctx.request_repaint();
                     }
                 }
             });
-            if saved {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if !self.screenshot_requested
-                && (self.current_tex.is_some() || self.frames_rendered > 30)
-                && self.frames_rendered >= 6
-            {
-                self.screenshot_requested = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-            } else {
-                ctx.request_repaint();
-            }
-        }
+
+        self.handle_keys(ctx, cur_img_rect);
     }
 }
 
