@@ -38,13 +38,14 @@ pub fn superellipse_points(rect: Rect, exponent: f32, steps: usize) -> Vec<Pos2>
     pts
 }
 
-fn lerp_color(top: Color32, bottom: Color32, t: f32) -> Color32 {
+#[inline]
+fn lerp_premul(top: Color32, bottom: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    Color32::from_rgba_unmultiplied(
-        (top.r() as f32 + (bottom.r() as f32 - top.r() as f32) * t) as u8,
-        (top.g() as f32 + (bottom.g() as f32 - top.g() as f32) * t) as u8,
-        (top.b() as f32 + (bottom.b() as f32 - top.b() as f32) * t) as u8,
-        (top.a() as f32 + (bottom.a() as f32 - top.a() as f32) * t) as u8,
+    Color32::from_rgba_premultiplied(
+        (top.r() as f32 + (bottom.r() as f32 - top.r() as f32) * t).round() as u8,
+        (top.g() as f32 + (bottom.g() as f32 - top.g() as f32) * t).round() as u8,
+        (top.b() as f32 + (bottom.b() as f32 - top.b() as f32) * t).round() as u8,
+        (top.a() as f32 + (bottom.a() as f32 - top.a() as f32) * t).round() as u8,
     )
 }
 
@@ -63,13 +64,12 @@ pub fn draw_superellipse_gradient(
     }
     let mut mesh = egui::Mesh::default();
     let c = rect.center();
-    let c_col = lerp_color(top_color, bottom_color, 0.5);
-    mesh.colored_vertex(c, c_col);
+    mesh.colored_vertex(c, lerp_premul(top_color, bottom_color, 0.5));
 
     let h = rect.height().max(1.0);
     for &p in &pts {
         let t = (p.y - rect.top()) / h;
-        mesh.colored_vertex(p, lerp_color(top_color, bottom_color, t));
+        mesh.colored_vertex(p, lerp_premul(top_color, bottom_color, t));
     }
     let n = pts.len() as u32;
     for i in 1..=n {
@@ -91,7 +91,7 @@ fn draw_circle_gradient(
     bottom_color: Color32,
     stroke: Stroke,
 ) {
-    let steps = 64usize;
+    let steps = 72usize;
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(center, mid_color);
     let mut ring = Vec::with_capacity(steps);
@@ -100,9 +100,9 @@ fn draw_circle_gradient(
         let p = Pos2::new(center.x + radius * ang.cos(), center.y + radius * ang.sin());
         let t = (p.y - (center.y - radius)) / (2.0 * radius).max(1.0);
         let col = if t < 0.52 {
-            lerp_color(top_color, mid_color, t / 0.52)
+            lerp_premul(top_color, mid_color, t / 0.52)
         } else {
-            lerp_color(mid_color, bottom_color, (t - 0.52) / 0.48)
+            lerp_premul(mid_color, bottom_color, (t - 0.52) / 0.48)
         };
         mesh.colored_vertex(p, col);
         ring.push(p);
@@ -148,32 +148,50 @@ pub fn picasa_button(
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hovered = resp.hovered();
     let p = ui.painter();
-    let a = |c: Color32| -> Color32 {
-        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * alpha) as u8)
-    };
+    let a = |c: Color32| -> Color32 { c.linear_multiply(alpha) };
 
     match kind {
         IconKind::Close => {
-            let r = rect.width().min(rect.height()) * 0.5 - 1.0;
+            let r = rect.width().min(rect.height()) * 0.5 - 0.75;
             let bg = if hovered {
                 Color32::from_rgba_unmultiplied(220, 38, 38, 225)
             } else {
                 Color32::from_rgba_unmultiplied(20, 20, 26, 185)
             };
-            let border = Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 105 } else { 48 });
+            let border =
+                Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 105 } else { 48 });
             p.circle(rect.center(), r, a(bg), Stroke::new(1.1_f32, a(border)));
             let arm = 4.5;
             let c = rect.center();
-            let fg = a(Color32::from_rgba_unmultiplied(255, 255, 255, 235));
-            p.line_segment([c + Vec2::new(-arm, -arm), c + Vec2::new(arm, arm)], Stroke::new(1.8_f32, fg));
-            p.line_segment([c + Vec2::new(arm, -arm), c + Vec2::new(-arm, arm)], Stroke::new(1.8_f32, fg));
+            let fg = a(Color32::from_rgba_unmultiplied(
+                255,
+                255,
+                255,
+                if hovered { 245 } else { 220 },
+            ));
+            p.line_segment(
+                [c + Vec2::new(-arm, -arm), c + Vec2::new(arm, arm)],
+                Stroke::new(1.8_f32, fg),
+            );
+            p.line_segment(
+                [c + Vec2::new(arm, -arm), c + Vec2::new(-arm, arm)],
+                Stroke::new(1.8_f32, fg),
+            );
         }
         IconKind::Play | IconKind::Pause => {
             let r = rect.width().min(rect.height()) * 0.5 - 1.0;
             let (top, mid, bot) = if hovered {
-                (Color32::from_rgb(255, 255, 255), Color32::from_rgb(232, 236, 242), Color32::from_rgb(185, 190, 200))
+                (
+                    Color32::from_rgb(255, 255, 255),
+                    Color32::from_rgb(232, 236, 242),
+                    Color32::from_rgb(185, 190, 200),
+                )
             } else {
-                (Color32::from_rgb(246, 248, 252), Color32::from_rgb(206, 211, 220), Color32::from_rgb(152, 158, 168))
+                (
+                    Color32::from_rgb(246, 248, 252),
+                    Color32::from_rgb(206, 211, 220),
+                    Color32::from_rgb(152, 158, 168),
+                )
             };
             draw_circle_gradient(
                 p,
@@ -182,16 +200,31 @@ pub fn picasa_button(
                 a(top),
                 a(mid),
                 a(bot),
-                Stroke::new(1.3_f32, a(Color32::from_rgba_unmultiplied(255, 255, 255, 235))),
+                Stroke::new(
+                    1.3_f32,
+                    a(Color32::from_rgba_unmultiplied(255, 255, 255, 235)),
+                ),
             );
             let c = rect.center();
             let fg = a(Color32::from_rgb(32, 34, 40));
             if matches!(kind, IconKind::Pause) {
-                p.rect_filled(Rect::from_center_size(c + Vec2::new(-3.2, 0.0), Vec2::new(3.2, 11.0)), 1.0, fg);
-                p.rect_filled(Rect::from_center_size(c + Vec2::new(3.2, 0.0), Vec2::new(3.2, 11.0)), 1.0, fg);
+                p.rect_filled(
+                    Rect::from_center_size(c + Vec2::new(-3.2, 0.0), Vec2::new(3.6, 12.0)),
+                    1.0,
+                    fg,
+                );
+                p.rect_filled(
+                    Rect::from_center_size(c + Vec2::new(3.2, 0.0), Vec2::new(3.6, 12.0)),
+                    1.0,
+                    fg,
+                );
             } else {
                 p.add(egui::Shape::convex_polygon(
-                    vec![c + Vec2::new(-4.0, -6.2), c + Vec2::new(7.2, 0.0), c + Vec2::new(-4.0, 6.2)],
+                    vec![
+                        c + Vec2::new(-4.0, -6.5),
+                        c + Vec2::new(7.5, 0.0),
+                        c + Vec2::new(-4.0, 6.5),
+                    ],
                     fg,
                     Stroke::NONE,
                 ));
@@ -199,32 +232,70 @@ pub fn picasa_button(
         }
         IconKind::Prev | IconKind::Next => {
             let (top, bot) = if hovered {
-                (Color32::from_rgba_unmultiplied(150, 155, 166, 240), Color32::from_rgba_unmultiplied(88, 92, 102, 240))
+                (
+                    Color32::from_rgba_unmultiplied(150, 155, 166, 240),
+                    Color32::from_rgba_unmultiplied(88, 92, 102, 240),
+                )
             } else {
-                (Color32::from_rgba_unmultiplied(115, 120, 130, 225), Color32::from_rgba_unmultiplied(62, 66, 74, 235))
+                (
+                    Color32::from_rgba_unmultiplied(115, 120, 130, 225),
+                    Color32::from_rgba_unmultiplied(62, 66, 74, 235),
+                )
             };
-            let border = Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 90 } else { 55 });
-            draw_superellipse_gradient(p, rect.shrink(0.5), 2.8, a(top), a(bot), Stroke::new(1.0_f32, a(border)), 64);
+            let border =
+                Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 90 } else { 55 });
+            // Exact match to picasa_hud.py: r.adjusted(1, 2, -1, -2) -> shorter height
+            draw_superellipse_gradient(
+                p,
+                rect.shrink2(Vec2::new(1.0, 2.0)),
+                2.8,
+                a(top),
+                a(bot),
+                Stroke::new(1.0_f32, a(border)),
+                64,
+            );
 
             let c = rect.center();
             let fg = a(Color32::from_rgb(250, 250, 252));
-            let d = if matches!(kind, IconKind::Next) { 1.0 } else { -1.0 };
+            let d = if matches!(kind, IconKind::Next) {
+                1.0
+            } else {
+                -1.0
+            };
             p.add(egui::Shape::convex_polygon(
-                vec![c + Vec2::new(-3.5 * d, -5.0), c + Vec2::new(4.5 * d, 0.0), c + Vec2::new(-3.5 * d, 5.0)],
+                vec![
+                    c + Vec2::new(-3.5 * d, -5.0),
+                    c + Vec2::new(4.5 * d, 0.0),
+                    c + Vec2::new(-3.5 * d, 5.0),
+                ],
                 fg,
                 Stroke::NONE,
             ));
         }
         _ => {
             let (top, bot) = if hovered {
-                (Color32::from_rgba_unmultiplied(78, 82, 92, 235), Color32::from_rgba_unmultiplied(42, 45, 52, 240))
+                (
+                    Color32::from_rgba_unmultiplied(78, 82, 92, 235),
+                    Color32::from_rgba_unmultiplied(42, 45, 52, 240),
+                )
             } else {
-                (Color32::from_rgba_unmultiplied(56, 59, 68, 225), Color32::from_rgba_unmultiplied(28, 30, 36, 235))
+                (
+                    Color32::from_rgba_unmultiplied(56, 59, 68, 225),
+                    Color32::from_rgba_unmultiplied(28, 30, 36, 235),
+                )
             };
-            let border = Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 78 } else { 44 });
-            draw_superellipse_gradient(p, rect.shrink(0.5), 2.9, a(top), a(bot), Stroke::new(1.0_f32, a(border)), 64);
+            let border =
+                Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 78 } else { 44 });
+            draw_superellipse_gradient(
+                p,
+                rect.shrink(0.5),
+                2.9,
+                a(top),
+                a(bot),
+                Stroke::new(1.0_f32, a(border)),
+                64,
+            );
 
-            // Subtle upper glass sheen shaped as soft superellipse so it never pokes corners
             let sheen = Rect::from_min_max(
                 Pos2::new(rect.left() + 2.5, rect.top() + 1.5),
                 Pos2::new(rect.right() - 2.5, rect.top() + rect.height() * 0.43),
@@ -233,32 +304,59 @@ pub fn picasa_button(
                 p,
                 sheen,
                 2.8,
-                a(Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 20 } else { 13 })),
+                a(Color32::from_rgba_unmultiplied(
+                    255,
+                    255,
+                    255,
+                    if hovered { 22 } else { 14 },
+                )),
                 a(Color32::from_rgba_unmultiplied(255, 255, 255, 0)),
                 Stroke::NONE,
                 32,
             );
 
             let c = rect.center();
-            let fg = a(Color32::from_rgba_unmultiplied(245, 246, 250, if hovered { 250 } else { 220 }));
+            let fg = a(Color32::from_rgba_unmultiplied(
+                255,
+                255,
+                255,
+                if hovered { 245 } else { 215 },
+            ));
             match kind {
                 IconKind::Minus => {
-                    p.line_segment([c + Vec2::new(-4.5, 0.0), c + Vec2::new(4.5, 0.0)], Stroke::new(1.8_f32, fg));
+                    p.line_segment(
+                        [c + Vec2::new(-4.5, 0.0), c + Vec2::new(4.5, 0.0)],
+                        Stroke::new(1.8_f32, fg),
+                    );
                 }
                 IconKind::Plus => {
-                    p.line_segment([c + Vec2::new(-4.5, 0.0), c + Vec2::new(4.5, 0.0)], Stroke::new(1.8_f32, fg));
-                    p.line_segment([c + Vec2::new(0.0, -4.5), c + Vec2::new(0.0, 4.5)], Stroke::new(1.8_f32, fg));
+                    p.line_segment(
+                        [c + Vec2::new(-4.5, 0.0), c + Vec2::new(4.5, 0.0)],
+                        Stroke::new(1.8_f32, fg),
+                    );
+                    p.line_segment(
+                        [c + Vec2::new(0.0, -4.5), c + Vec2::new(0.0, 4.5)],
+                        Stroke::new(1.8_f32, fg),
+                    );
                 }
                 IconKind::Actual11 => {
-                    p.text(c, egui::Align2::CENTER_CENTER, "1:1", egui::FontId::proportional(11.5), fg);
+                    p.text(
+                        c,
+                        egui::Align2::CENTER_CENTER,
+                        "1:1",
+                        egui::FontId::proportional(11.5),
+                        fg,
+                    );
                 }
                 IconKind::RotLeft | IconKind::RotRight => {
                     let cw = matches!(kind, IconKind::RotRight);
                     let r = 5.5;
                     let mut arc = Vec::with_capacity(36);
-                    // CW (RotRight): gap on right-bottom, arc from 290 deg through 180/90 to 35 deg
-                    // CCW (RotLeft): gap on left-bottom, arc from -110 deg through 0/90 to 145 deg
-                    let (start, end) = if cw { (290.0_f32, 35.0_f32) } else { (-110.0_f32, 145.0_f32) };
+                    let (start, end) = if cw {
+                        (290.0_f32, 35.0_f32)
+                    } else {
+                        (-110.0_f32, 145.0_f32)
+                    };
                     for i in 0..=32 {
                         let deg = start + (end - start) * (i as f32 / 32.0);
                         let rad = deg.to_radians();
@@ -277,27 +375,47 @@ pub fn picasa_button(
                     let tip = Pos2::new(ax + tx * 3.2, ay + ty * 3.2);
                     let b1 = Pos2::new(ax - tx * 1.4 + nx * 3.0, ay - ty * 1.4 + ny * 3.0);
                     let b2 = Pos2::new(ax - tx * 1.4 - nx * 3.0, ay - ty * 1.4 - ny * 3.0);
-                    p.add(egui::Shape::convex_polygon(vec![tip, b1, b2], fg, Stroke::NONE));
+                    p.add(egui::Shape::convex_polygon(
+                        vec![tip, b1, b2],
+                        fg,
+                        Stroke::NONE,
+                    ));
                 }
                 IconKind::Flip => {
-                    p.line_segment([c + Vec2::new(0.0, -5.5), c + Vec2::new(0.0, 5.5)], Stroke::new(1.4_f32, fg));
+                    // Exact match to picasa_hud.py _paint_flip
+                    p.line_segment(
+                        [c + Vec2::new(0.0, -6.0), c + Vec2::new(0.0, 6.0)],
+                        Stroke::new(1.4_f32, fg),
+                    );
                     p.add(egui::Shape::convex_polygon(
-                        vec![c + Vec2::new(-2.0, -3.5), c + Vec2::new(-6.5, 0.0), c + Vec2::new(-2.0, 3.5)],
+                        vec![
+                            c + Vec2::new(-2.0, -4.0),
+                            c + Vec2::new(-7.0, 0.0),
+                            c + Vec2::new(-2.0, 4.0),
+                        ],
                         fg,
                         Stroke::NONE,
                     ));
                     p.add(egui::Shape::convex_polygon(
-                        vec![c + Vec2::new(2.0, -3.5), c + Vec2::new(6.5, 0.0), c + Vec2::new(2.0, 3.5)],
+                        vec![
+                            c + Vec2::new(2.0, -4.0),
+                            c + Vec2::new(7.0, 0.0),
+                            c + Vec2::new(2.0, 4.0),
+                        ],
                         fg,
                         Stroke::NONE,
                     ));
                 }
                 IconKind::Star(active) => {
-                    let col = if active { a(Color32::from_rgb(250, 204, 21)) } else { fg };
+                    let col = if active {
+                        a(Color32::from_rgb(250, 204, 21))
+                    } else {
+                        fg
+                    };
                     let mut pts = Vec::with_capacity(10);
                     for i in 0..10 {
                         let ang = (-90.0 + i as f32 * 36.0).to_radians();
-                        let r = if i % 2 == 0 { 6.2 } else { 2.7 };
+                        let r = if i % 2 == 0 { 6.5 } else { 2.8 };
                         pts.push(Pos2::new(c.x + r * ang.cos(), c.y + r * ang.sin()));
                     }
                     p.add(egui::Shape::closed_line(pts, Stroke::new(1.4_f32, col)));
@@ -306,31 +424,91 @@ pub fn picasa_button(
                     }
                 }
                 IconKind::Compare(active) => {
-                    let col = if active { a(Color32::from_rgb(56, 189, 248)) } else { fg };
-                    p.rect_stroke(Rect::from_center_size(c + Vec2::new(-3.6, 0.0), Vec2::new(5.0, 9.5)), 1.0, Stroke::new(1.4_f32, col), egui::StrokeKind::Middle);
-                    p.rect_stroke(Rect::from_center_size(c + Vec2::new(3.6, 0.0), Vec2::new(5.0, 9.5)), 1.0, Stroke::new(1.4_f32, col), egui::StrokeKind::Middle);
+                    let col = if active {
+                        a(Color32::from_rgb(56, 189, 248))
+                    } else {
+                        fg
+                    };
+                    p.rect_stroke(
+                        Rect::from_center_size(c + Vec2::new(-3.9, 0.0), Vec2::new(5.2, 10.0)),
+                        1.2,
+                        Stroke::new(1.4_f32, col),
+                        egui::StrokeKind::Middle,
+                    );
+                    p.rect_stroke(
+                        Rect::from_center_size(c + Vec2::new(3.9, 0.0), Vec2::new(5.2, 10.0)),
+                        1.2,
+                        Stroke::new(1.4_f32, col),
+                        egui::StrokeKind::Middle,
+                    );
                 }
                 IconKind::Crop(active) => {
-                    let col = if active { a(Color32::from_rgb(56, 189, 248)) } else { fg };
+                    // Exact match to picasa_hud.py _paint_crop (continuous polylines)
+                    let col = if active {
+                        a(Color32::from_rgb(56, 189, 248))
+                    } else {
+                        fg
+                    };
                     let s = Stroke::new(1.6_f32, col);
-                    p.line_segment([c + Vec2::new(-6.0, -3.5), c + Vec2::new(3.5, -3.5)], s);
-                    p.line_segment([c + Vec2::new(3.5, -3.5), c + Vec2::new(3.5, 6.0)], s);
-                    p.line_segment([c + Vec2::new(-3.5, -6.0), c + Vec2::new(-3.5, 3.5)], s);
-                    p.line_segment([c + Vec2::new(-3.5, 3.5), c + Vec2::new(6.0, 3.5)], s);
+                    p.add(egui::Shape::line(
+                        vec![
+                            c + Vec2::new(-6.0, -3.5),
+                            c + Vec2::new(3.5, -3.5),
+                            c + Vec2::new(3.5, 6.0),
+                        ],
+                        s,
+                    ));
+                    p.add(egui::Shape::line(
+                        vec![
+                            c + Vec2::new(-3.5, -6.0),
+                            c + Vec2::new(-3.5, 3.5),
+                            c + Vec2::new(6.0, 3.5),
+                        ],
+                        s,
+                    ));
                 }
                 IconKind::Info(active) => {
-                    let col = if active { a(Color32::from_rgb(56, 189, 248)) } else { fg };
+                    let col = if active {
+                        a(Color32::from_rgb(56, 189, 248))
+                    } else {
+                        fg
+                    };
                     p.circle_stroke(c, 6.2, Stroke::new(1.5_f32, col));
-                    p.circle_filled(c + Vec2::new(0.0, -2.6), 1.1, col);
-                    p.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, 1.8), Vec2::new(1.8, 4.4)), 0.7, col);
+                    p.circle_filled(c + Vec2::new(0.0, -2.8), 1.1, col);
+                    p.rect_filled(
+                        Rect::from_center_size(c + Vec2::new(0.0, 1.65), Vec2::new(1.8, 4.5)),
+                        0.7,
+                        col,
+                    );
                 }
                 IconKind::Folder => {
-                    p.rect_stroke(Rect::from_center_size(c + Vec2::new(0.0, 1.0), Vec2::new(11.5, 8.0)), 1.2, Stroke::new(1.4_f32, fg), egui::StrokeKind::Middle);
-                    p.line_segment([c + Vec2::new(-5.5, -3.0), c + Vec2::new(-1.0, -3.0)], Stroke::new(1.4_f32, fg));
+                    // Exact match to picasa_hud.py _paint_folder (notched folder tab)
+                    p.add(egui::Shape::closed_line(
+                        vec![
+                            c + Vec2::new(-6.0, -4.0),
+                            c + Vec2::new(-1.5, -4.0),
+                            c + Vec2::new(0.5, -2.0),
+                            c + Vec2::new(6.0, -2.0),
+                            c + Vec2::new(6.0, 5.0),
+                            c + Vec2::new(-6.0, 5.0),
+                        ],
+                        Stroke::new(1.4_f32, fg),
+                    ));
                 }
                 IconKind::Trash => {
-                    p.line_segment([c + Vec2::new(-5.0, -3.5), c + Vec2::new(5.0, -3.5)], Stroke::new(1.4_f32, fg));
-                    p.rect_stroke(Rect::from_center_size(c + Vec2::new(0.0, 1.5), Vec2::new(7.5, 8.0)), 1.0, Stroke::new(1.4_f32, fg), egui::StrokeKind::Middle);
+                    // Exact match to picasa_hud.py _paint_trash (trapezoid bin + lid + handle)
+                    let s = Stroke::new(1.4_f32, fg);
+                    p.line_segment([c + Vec2::new(-5.5, -3.5), c + Vec2::new(5.5, -3.5)], s);
+                    p.line_segment([c + Vec2::new(-2.2, -5.5), c + Vec2::new(2.2, -5.5)], s);
+                    p.add(egui::Shape::line(
+                        vec![
+                            c + Vec2::new(-4.2, -3.5),
+                            c + Vec2::new(-3.4, 5.5),
+                            c + Vec2::new(3.4, 5.5),
+                            c + Vec2::new(4.2, -3.5),
+                        ],
+                        s,
+                    ));
                 }
                 _ => {}
             }

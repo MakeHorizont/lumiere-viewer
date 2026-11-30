@@ -497,9 +497,11 @@ impl eframe::App for LumiereNativeApp {
         } else {
             0.0
         };
-        self.hud_alpha += (target_alpha - self.hud_alpha) * 0.2;
         if (target_alpha - self.hud_alpha).abs() > 0.01 {
+            self.hud_alpha += (target_alpha - self.hud_alpha) * 0.25;
             ctx.request_repaint();
+        } else {
+            self.hud_alpha = target_alpha;
         }
 
         let mut cur_img_rect = Rect::NOTHING;
@@ -683,7 +685,7 @@ impl eframe::App for LumiereNativeApp {
                                 2.6,
                                 Color32::from_rgba_unmultiplied(42, 44, 52, (226.0 * self.hud_alpha) as u8),
                                 Color32::from_rgba_unmultiplied(20, 21, 26, (236.0 * self.hud_alpha) as u8),
-                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * self.hud_alpha) as u8)),
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (42.0 * self.hud_alpha) as u8)),
                                 128,
                             );
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 6.0))), |ui| {
