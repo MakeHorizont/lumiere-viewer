@@ -1,6 +1,6 @@
 [package]
 name = "lumiere-native"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "Fast, native, Picasa-inspired frameless image viewer"
 license = "MIT"
@@ -11,7 +11,14 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rfd = "0.15"
+trash = "5"
+sys-locale = "0.3"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_Shell", "Win32_Foundation"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
 
 [profile.release]
 opt-level = "z"

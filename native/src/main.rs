@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod hud;
+mod i18n;
 mod loader;
+mod platform;
 mod sidecar;
 
 use eframe::egui::{
@@ -13,41 +15,6 @@ use sidecar::{FolderStateStore, ImageState};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-#[cfg(windows)]
-fn send_to_recycle_bin(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Shell::{
-        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE, SHFILEOPSTRUCTW,
-    };
-
-    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut wide: Vec<u16> = abs.as_os_str().encode_wide().collect();
-    wide.push(0);
-    wide.push(0);
-
-    let mut op = SHFILEOPSTRUCTW {
-        hwnd: std::ptr::null_mut(),
-        wFunc: FO_DELETE,
-        pFrom: wide.as_ptr(),
-        pTo: std::ptr::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION) as u16,
-        fAnyOperationsAborted: 0,
-        hNameMappings: std::ptr::null_mut(),
-        lpszProgressTitle: std::ptr::null(),
-    };
-    let rc = unsafe { SHFileOperationW(&mut op) };
-    if rc == 0 && op.fAnyOperationsAborted == 0 {
-        Ok(())
-    } else {
-        Err(format!("SHFileOperationW error {}", rc))
-    }
-}
-
-#[cfg(not(windows))]
-fn send_to_recycle_bin(path: &Path) -> Result<(), String> {
-    std::fs::remove_file(path).map_err(|e| e.to_string())
-}
 
 struct LumiereNativeApp {
     files: Vec<PathBuf>,
@@ -84,6 +51,7 @@ struct LumiereNativeApp {
     screenshot_out: Option<PathBuf>,
     frames_rendered: u32,
     screenshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    lang: i18n::Lang,
 }
 
 impl LumiereNativeApp {
@@ -123,6 +91,7 @@ impl LumiereNativeApp {
             screenshot_out,
             frames_rendered: 0,
             screenshot_done: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            lang: i18n::load_lang(),
         };
         if let Some(p) = initial {
             app.open_path(&p);
@@ -274,7 +243,7 @@ impl LumiereNativeApp {
             return;
         }
         let target = self.files[self.index].clone();
-        if let Err(e) = send_to_recycle_bin(&target) {
+        if let Err(e) = platform::move_to_trash(&target) {
             self.show_toast(format!("Delete failed: {}", e));
             return;
         }
@@ -439,6 +408,11 @@ impl LumiereNativeApp {
                         egui::Key::Delete => self.delete_current(),
                         egui::Key::O if modifiers.ctrl => {
                             open_picker = true;
+                        }
+                        egui::Key::E if modifiers.ctrl => {
+                            if let Some(p) = self.files.get(self.index) {
+                                platform::reveal_in_file_manager(p);
+                            }
                         }
                         _ => {}
                     }
@@ -660,11 +634,12 @@ impl eframe::App for LumiereNativeApp {
                 }
 
                 // Floating Close & Bottom Picasa Dock (Caption + 4x SSAA Capsule + Filmstrip)
+                let tr = i18n::strings(self.lang);
                 if self.hud_alpha > 0.02 {
                     let mut atlas = self.atlas.take().expect("atlas initialized");
                     let close_rect = Rect::from_min_size(Pos2::new(stage.right() - 46.0, 16.0), Vec2::splat(30.0));
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(close_rect), |ui| {
-                        if picasa_button(ui, &mut atlas, IconKind::Close, Vec2::splat(30.0), "Close (Esc)", self.hud_alpha).clicked() {
+                        if picasa_button(ui, &mut atlas, IconKind::Close, Vec2::splat(30.0), tr.close, self.hud_alpha).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
@@ -694,15 +669,15 @@ impl eframe::App for LumiereNativeApp {
                             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(12.0, 6.0))), |ui| {
                                 ui.horizontal_centered(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    if picasa_button(ui, &mut atlas, IconKind::Minus, Vec2::new(30.0, 30.0), "Zoom Out (-)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Minus, Vec2::new(30.0, 30.0), tr.zoom_out, self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom / 1.25).max(0.05);
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Plus, Vec2::new(30.0, 30.0), "Zoom In (+)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Plus, Vec2::new(30.0, 30.0), tr.zoom_in, self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = (self.zoom * 1.25).min(20.0);
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Actual11, Vec2::new(34.0, 30.0), "1:1 (1)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Actual11, Vec2::new(34.0, 30.0), tr.actual_11, self.hud_alpha).clicked() {
                                         self.fit_mode = false;
                                         self.zoom = 1.0;
                                         self.pan = Vec2::ZERO;
@@ -716,35 +691,35 @@ impl eframe::App for LumiereNativeApp {
                                                 .color(Color32::from_rgba_unmultiplied(203, 213, 225, 240).linear_multiply(self.hud_alpha)),
                                         ),
                                     );
-                                    if picasa_button(ui, &mut atlas, IconKind::Prev, Vec2::new(34.0, 30.0), "Previous (A / Left)", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Prev, Vec2::new(34.0, 30.0), tr.previous, self.hud_alpha).clicked() && !self.files.is_empty() {
                                         let prev = (self.index + self.files.len() - 1) % self.files.len();
                                         self.go_to(prev);
                                     }
                                     let play_kind = if self.slideshow { IconKind::Pause } else { IconKind::Play };
-                                    if picasa_button(ui, &mut atlas, play_kind, Vec2::new(38.0, 38.0), "Slideshow (S)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, play_kind, Vec2::new(38.0, 38.0), tr.slideshow, self.hud_alpha).clicked() {
                                         self.slideshow = !self.slideshow;
                                         self.last_slide = Instant::now();
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Next, Vec2::new(34.0, 30.0), "Next (D / Right)", self.hud_alpha).clicked() && !self.files.is_empty() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Next, Vec2::new(34.0, 30.0), tr.next, self.hud_alpha).clicked() && !self.files.is_empty() {
                                         self.go_to((self.index + 1) % self.files.len());
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::RotLeft, Vec2::new(32.0, 30.0), "Rotate Left ([)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::RotLeft, Vec2::new(32.0, 30.0), tr.rotate_left, self.hud_alpha).clicked() {
                                         self.state.rotation = (self.state.rotation - 90).rem_euclid(360);
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::RotRight, Vec2::new(32.0, 30.0), "Rotate Right (])", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::RotRight, Vec2::new(32.0, 30.0), tr.rotate_right, self.hud_alpha).clicked() {
                                         self.state.rotation = (self.state.rotation + 90).rem_euclid(360);
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Flip, Vec2::new(32.0, 30.0), "Flip (H)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Flip, Vec2::new(32.0, 30.0), tr.flip_h, self.hud_alpha).clicked() {
                                         self.state.flip_h = !self.state.flip_h;
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Star(self.state.starred), Vec2::new(32.0, 30.0), "Star (B)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Star(self.state.starred), Vec2::new(32.0, 30.0), tr.star, self.hud_alpha).clicked() {
                                         self.state.starred = !self.state.starred;
                                         if let Some(p) = self.files.get(self.index) { self.store.set(p, self.state.clone()); }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Compare(self.compare_active), Vec2::new(32.0, 30.0), "Compare (C)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Compare(self.compare_active), Vec2::new(32.0, 30.0), tr.compare, self.hud_alpha).clicked() {
                                         if !self.compare_active {
                                             if let Some(t) = self.current_tex.clone() {
                                                 self.compare_tex = Some(t);
@@ -756,19 +731,19 @@ impl eframe::App for LumiereNativeApp {
                                             self.compare_tex = None;
                                         }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Crop(self.crop_mode), Vec2::new(32.0, 30.0), "Crop (X)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Crop(self.crop_mode), Vec2::new(32.0, 30.0), tr.crop, self.hud_alpha).clicked() {
                                         self.crop_mode = !self.crop_mode;
                                         self.crop_rect = Rect::NOTHING;
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), "Info (I)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Info(self.show_info), Vec2::new(32.0, 30.0), tr.info, self.hud_alpha).clicked() {
                                         self.show_info = !self.show_info;
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Folder, Vec2::new(32.0, 30.0), "Open (Ctrl+O)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Folder, Vec2::new(32.0, 30.0), tr.open, self.hud_alpha).clicked() {
                                         if let Some(p) = rfd::FileDialog::new().pick_file() {
                                             self.open_path(&p);
                                         }
                                     }
-                                    if picasa_button(ui, &mut atlas, IconKind::Trash, Vec2::new(32.0, 30.0), "Delete (Del)", self.hud_alpha).clicked() {
+                                    if picasa_button(ui, &mut atlas, IconKind::Trash, Vec2::new(32.0, 30.0), tr.delete, self.hud_alpha).clicked() {
                                         self.delete_current();
                                     }
                                 });
@@ -830,26 +805,60 @@ impl eframe::App for LumiereNativeApp {
                 }
 
                 if self.show_info {
-                    if let Some(p) = self.files.get(self.index) {
-                        let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 280.0, 64.0), Pos2::new(stage.right() - 16.0, 210.0));
-                        draw_superellipse_panel(
-                            ui.painter(),
-                            info_rect,
-                            3.0,
-                            Color32::from_rgba_unmultiplied(24, 25, 32, 232),
-                            Color32::from_rgba_unmultiplied(16, 17, 22, 238),
-                            Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
-                            64,
-                        );
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(14.0)), |ui| {
+                    let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 310.0, 64.0), Pos2::new(stage.right() - 16.0, 290.0));
+                    draw_superellipse_panel(
+                        ui.painter(),
+                        info_rect,
+                        3.0,
+                        Color32::from_rgba_unmultiplied(24, 25, 32, 236),
+                        Color32::from_rgba_unmultiplied(16, 17, 22, 242),
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                        64,
+                    );
+                    let mut toast_msg: Option<String> = None;
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(14.0)), |ui| {
+                        ui.label(egui::RichText::new(tr.image_info).strong().size(13.5).color(Color32::WHITE));
+                        ui.add_space(6.0);
+                        if let Some(p) = self.files.get(self.index) {
                             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                             let sz = std::fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0);
-                            ui.label(egui::RichText::new("Image Info").strong().size(13.5).color(Color32::WHITE));
-                            ui.add_space(6.0);
-                            ui.label(egui::RichText::new(format!("File: {}", name)).size(12.0).color(Color32::LIGHT_GRAY));
-                            ui.label(egui::RichText::new(format!("Dimensions: {} x {}", self.current_size[0], self.current_size[1])).size(12.0).color(Color32::LIGHT_GRAY));
-                            ui.label(egui::RichText::new(format!("Size: {} KB", sz)).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.label(egui::RichText::new(format!("{}: {}", tr.file_label, name)).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.label(egui::RichText::new(format!("{}: {} x {}", tr.dimensions_label, self.current_size[0], self.current_size[1])).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.label(egui::RichText::new(format!("{}: {} KB", tr.size_label, sz)).size(12.0).color(Color32::LIGHT_GRAY));
+                            ui.add_space(8.0);
+                        }
+                        ui.label(egui::RichText::new(tr.language_label).size(11.5).color(Color32::GRAY));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                            for &l in &i18n::Lang::ALL {
+                                let selected = self.lang == l;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(l.label()).size(11.0).color(if selected { Color32::BLACK } else { Color32::WHITE }),
+                                )
+                                .fill(if selected { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgba_unmultiplied(45, 48, 58, 220) })
+                                .corner_radius(6.0);
+                                if ui.add(btn).clicked() {
+                                    self.lang = l;
+                                    i18n::save_lang(l);
+                                }
+                            }
                         });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button(tr.set_default_btn).clicked() {
+                                toast_msg = Some(match platform::set_as_default_viewer() {
+                                    Ok(m) | Err(m) => m,
+                                });
+                            }
+                            if ui.button(tr.install_btn).clicked() {
+                                toast_msg = Some(match platform::install_self() {
+                                    Ok(m) | Err(m) => m,
+                                });
+                            }
+                        });
+                    });
+                    if let Some(m) = toast_msg {
+                        self.show_toast(m);
                     }
                 }
 
@@ -922,13 +931,51 @@ fn install_system_font(ctx: &egui::Context) {
     }
 }
 
+fn load_window_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../../assets/icon_256.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut initial: Option<PathBuf> = None;
     let mut screenshot_out: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--screenshot" && i + 1 < args.len() {
+        if args[i] == "--install" {
+            match platform::install_self() {
+                Ok(m) => println!("{}", m),
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        } else if args[i] == "--uninstall" {
+            match platform::uninstall_self() {
+                Ok(m) => println!("{}", m),
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        } else if args[i] == "--set-default" {
+            match platform::set_as_default_viewer() {
+                Ok(m) => println!("{}", m),
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        } else if args[i] == "--screenshot" && i + 1 < args.len() {
             screenshot_out = Some(PathBuf::from(&args[i + 1]));
             i += 2;
         } else {
@@ -939,11 +986,16 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_maximized(true);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_maximized(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

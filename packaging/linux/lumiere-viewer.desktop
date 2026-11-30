@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lumiere Viewer
+Comment=Fast frameless Picasa-inspired native image viewer
+Exec=lumiere-viewer %F
+Icon=lumiere-viewer
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;image/tiff;image/x-tga;image/x-icon;image/vnd.microsoft.icon;

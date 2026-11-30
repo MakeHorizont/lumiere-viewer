@@ -1,0 +1,131 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build release binary
+        run: cargo build --release --manifest-path native/Cargo.toml
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/portable | Out-Null
+          Copy-Item native/target/release/lumiere-native.exe dist/portable/
+          Copy-Item packaging/windows/install.bat dist/portable/
+          Compress-Archive -Path dist/portable/* -DestinationPath dist/lumiere-viewer-windows-x86_64.zip -Force
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows/lumiere.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: |
+            dist/lumiere-viewer-windows-x86_64.zip
+            dist/lumiere-viewer-windows-x86_64-setup.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev
+      - name: Build release binary
+        run: cargo build --release --manifest-path native/Cargo.toml
+      - name: Package tar.gz and .deb
+        run: |
+          mkdir -p dist/linux-pkg
+          cp native/target/release/lumiere-native dist/linux-pkg/lumiere-viewer
+          cp packaging/linux/install.sh dist/linux-pkg/
+          cp packaging/linux/lumiere-viewer.desktop dist/linux-pkg/
+          chmod +x dist/linux-pkg/lumiere-viewer dist/linux-pkg/install.sh
+          tar -czf dist/lumiere-viewer-linux-x86_64.tar.gz -C dist/linux-pkg .
+
+          # Build .deb package
+          DEB_ROOT=dist/deb-root
+          mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/bin" "$DEB_ROOT/usr/share/applications" "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps"
+          cp native/target/release/lumiere-native "$DEB_ROOT/usr/bin/lumiere-viewer"
+          chmod 755 "$DEB_ROOT/usr/bin/lumiere-viewer"
+          cp packaging/linux/lumiere-viewer.desktop "$DEB_ROOT/usr/share/applications/"
+          cp assets/icon_256.png "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/lumiere-viewer.png"
+          cat > "$DEB_ROOT/DEBIAN/control" << 'EOF'
+          Package: lumiere-viewer
+          Version: 1.0.0
+          Section: graphics
+          Priority: optional
+          Architecture: amd64
+          Maintainer: MakeHorizont <https://github.com/MakeHorizont/lumiere-viewer>
+          Description: Fast frameless Picasa-inspired native image viewer
+          EOF
+          dpkg-deb --build "$DEB_ROOT" dist/lumiere-viewer-linux-amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            dist/lumiere-viewer-linux-x86_64.tar.gz
+            dist/lumiere-viewer-linux-amd64.deb
+
+  build-macos:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path native/Cargo.toml
+      - name: Package .app bundle
+        run: |
+          mkdir -p "dist/Lumiere Viewer.app/Contents/MacOS" "dist/Lumiere Viewer.app/Contents/Resources"
+          cp "native/target/${{ matrix.target }}/release/lumiere-native" "dist/Lumiere Viewer.app/Contents/MacOS/lumiere-native"
+          chmod +x "dist/Lumiere Viewer.app/Contents/MacOS/lumiere-native"
+          cp packaging/macos/Info.plist "dist/Lumiere Viewer.app/Contents/Info.plist"
+          cp assets/icon_256.png "dist/Lumiere Viewer.app/Contents/Resources/AppIcon.png"
+          tar -czf "dist/lumiere-viewer-macos-${{ matrix.target }}.tar.gz" -C dist "Lumiere Viewer.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.target }}
+          path: dist/lumiere-viewer-macos-${{ matrix.target }}.tar.gz
+
+  publish-release:
+    needs: [build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/*

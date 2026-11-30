@@ -1,0 +1,290 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lang {
+    En,
+    Ru,
+    Zh,
+    Es,
+    De,
+    Ja,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 6] = [Lang::En, Lang::Ru, Lang::Zh, Lang::Es, Lang::De, Lang::Ja];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Lang::En => "EN",
+            Lang::Ru => "RU",
+            Lang::Zh => "中文",
+            Lang::Es => "ES",
+            Lang::De => "DE",
+            Lang::Ja => "JA",
+        }
+    }
+
+    pub fn detect() -> Self {
+        if let Some(loc) = sys_locale::get_locale() {
+            let lower = loc.to_lowercase();
+            if lower.starts_with("ru") {
+                return Lang::Ru;
+            }
+            if lower.starts_with("zh") {
+                return Lang::Zh;
+            }
+            if lower.starts_with("es") {
+                return Lang::Es;
+            }
+            if lower.starts_with("de") {
+                return Lang::De;
+            }
+            if lower.starts_with("ja") {
+                return Lang::Ja;
+            }
+        }
+        Lang::En
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct AppConfig {
+    lang: Option<Lang>,
+}
+
+fn config_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(|p| PathBuf::from(p).join("lumiere-viewer").join("config.json"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|p| p.join("lumiere-viewer").join("config.json"))
+    }
+}
+
+pub fn load_lang() -> Lang {
+    if let Some(p) = config_path() {
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                if let Some(l) = cfg.lang {
+                    return l;
+                }
+            }
+        }
+    }
+    Lang::detect()
+}
+
+pub fn save_lang(lang: Lang) {
+    if let Some(p) = config_path() {
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let cfg = AppConfig { lang: Some(lang) };
+        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+            let _ = std::fs::write(p, json);
+        }
+    }
+}
+
+pub struct Strings {
+    pub zoom_out: &'static str,
+    pub zoom_in: &'static str,
+    pub actual_11: &'static str,
+    pub previous: &'static str,
+    pub slideshow: &'static str,
+    pub next: &'static str,
+    pub rotate_left: &'static str,
+    pub rotate_right: &'static str,
+    pub flip_h: &'static str,
+    pub star: &'static str,
+    pub compare: &'static str,
+    pub crop: &'static str,
+    pub info: &'static str,
+    pub open: &'static str,
+    pub delete: &'static str,
+    pub close: &'static str,
+    pub image_info: &'static str,
+    pub file_label: &'static str,
+    pub dimensions_label: &'static str,
+    pub size_label: &'static str,
+    pub language_label: &'static str,
+    pub set_default_btn: &'static str,
+    pub install_btn: &'static str,
+}
+
+pub fn strings(lang: Lang) -> Strings {
+    match lang {
+        Lang::En => Strings {
+            zoom_out: "Zoom Out (-)",
+            zoom_in: "Zoom In (+)",
+            actual_11: "1:1 (1)",
+            previous: "Previous (A / Left)",
+            slideshow: "Slideshow (S)",
+            next: "Next (D / Right)",
+            rotate_left: "Rotate Left ([)",
+            rotate_right: "Rotate Right (])",
+            flip_h: "Flip Horizontal (H)",
+            star: "Star (B)",
+            compare: "Compare (C)",
+            crop: "Crop (X)",
+            info: "Info & Settings (I)",
+            open: "Open (Ctrl+O)",
+            delete: "Move to Trash (Del)",
+            close: "Close (Esc)",
+            image_info: "Image Info & Settings",
+            file_label: "File",
+            dimensions_label: "Dimensions",
+            size_label: "Size",
+            language_label: "Language",
+            set_default_btn: "Set as Default Viewer",
+            install_btn: "Install to System",
+        },
+        Lang::Ru => Strings {
+            zoom_out: "Уменьшить (-)",
+            zoom_in: "Увеличить (+)",
+            actual_11: "Масштаб 1:1 (1)",
+            previous: "Назад (A / Влево)",
+            slideshow: "Слайд-шоу (S)",
+            next: "Вперед (D / Вправо)",
+            rotate_left: "Повернуть влево ([)",
+            rotate_right: "Повернуть вправо (])",
+            flip_h: "Отразить по горизонтали (H)",
+            star: "Избранное (B)",
+            compare: "Сравнение (C)",
+            crop: "Обрезать (X)",
+            info: "Сведения и настройки (I)",
+            open: "Открыть (Ctrl+O)",
+            delete: "Удалить в корзину (Del)",
+            close: "Закрыть (Esc)",
+            image_info: "Сведения и настройки",
+            file_label: "Файл",
+            dimensions_label: "Размер",
+            size_label: "Объем",
+            language_label: "Язык",
+            set_default_btn: "Сделать основным",
+            install_btn: "Установить в систему",
+        },
+        Lang::Zh => Strings {
+            zoom_out: "缩小 (-)",
+            zoom_in: "放大 (+)",
+            actual_11: "1:1 原始大小 (1)",
+            previous: "上一张 (A / 左)",
+            slideshow: "幻灯片 (S)",
+            next: "下一张 (D / 右)",
+            rotate_left: "向左旋转 ([)",
+            rotate_right: "向右旋转 (])",
+            flip_h: "水平翻转 (H)",
+            star: "星标 (B)",
+            compare: "对比 (C)",
+            crop: "裁剪 (X)",
+            info: "信息与设置 (I)",
+            open: "打开 (Ctrl+O)",
+            delete: "移至回收站 (Del)",
+            close: "关闭 (Esc)",
+            image_info: "图片信息与设置",
+            file_label: "文件",
+            dimensions_label: "分辨率",
+            size_label: "大小",
+            language_label: "语言",
+            set_default_btn: "设为默认看图软件",
+            install_btn: "安装到系统",
+        },
+        Lang::Es => Strings {
+            zoom_out: "Alejar (-)",
+            zoom_in: "Acercar (+)",
+            actual_11: "Escala 1:1 (1)",
+            previous: "Anterior (A / Izq)",
+            slideshow: "Presentacion (S)",
+            next: "Siguiente (D / Der)",
+            rotate_left: "Girar izquierda ([)",
+            rotate_right: "Girar derecha (])",
+            flip_h: "Voltear horizontal (H)",
+            star: "Favorito (B)",
+            compare: "Comparar (C)",
+            crop: "Recortar (X)",
+            info: "Info y ajustes (I)",
+            open: "Abrir (Ctrl+O)",
+            delete: "Mover a papelera (Del)",
+            close: "Cerrar (Esc)",
+            image_info: "Info y ajustes",
+            file_label: "Archivo",
+            dimensions_label: "Dimensiones",
+            size_label: "Tamano",
+            language_label: "Idioma",
+            set_default_btn: "Visor predeterminado",
+            install_btn: "Instalar en sistema",
+        },
+        Lang::De => Strings {
+            zoom_out: "Verkleinern (-)",
+            zoom_in: "Vergrossern (+)",
+            actual_11: "1:1 Original (1)",
+            previous: "Zuruck (A / Links)",
+            slideshow: "Diashow (S)",
+            next: "Weiter (D / Rechts)",
+            rotate_left: "Links drehen ([)",
+            rotate_right: "Rechts drehen (])",
+            flip_h: "Horizontal spiegeln (H)",
+            star: "Favorit (B)",
+            compare: "Vergleichen (C)",
+            crop: "Zuschneiden (X)",
+            info: "Info & Einstellungen (I)",
+            open: "Offnen (Ctrl+O)",
+            delete: "In Papierkorb (Del)",
+            close: "Schliessen (Esc)",
+            image_info: "Bildinfo & Einstellungen",
+            file_label: "Datei",
+            dimensions_label: "Auflosung",
+            size_label: "Grosse",
+            language_label: "Sprache",
+            set_default_btn: "Als Standard festlegen",
+            install_btn: "Im System installieren",
+        },
+        Lang::Ja => Strings {
+            zoom_out: "縮小 (-)",
+            zoom_in: "拡大 (+)",
+            actual_11: "等倍 1:1 (1)",
+            previous: "前へ (A / 左)",
+            slideshow: "スライドショー (S)",
+            next: "次へ (D / 右)",
+            rotate_left: "左に回転 ([)",
+            rotate_right: "右に回転 (])",
+            flip_h: "左右反転 (H)",
+            star: "お気に入り (B)",
+            compare: "比較 (C)",
+            crop: "切り抜き (X)",
+            info: "情報と設定 (I)",
+            open: "開く (Ctrl+O)",
+            delete: "ゴミ箱へ移動 (Del)",
+            close: "閉じる (Esc)",
+            image_info: "画像情報と設定",
+            file_label: "ファイル",
+            dimensions_label: "解像度",
+            size_label: "サイズ",
+            language_label: "言語",
+            set_default_btn: "既定のビューアに設定",
+            install_btn: "システムにインストール",
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_languages_have_non_empty_strings() {
+        for &lang in &Lang::ALL {
+            let s = strings(lang);
+            assert!(!s.image_info.is_empty());
+            assert!(!s.set_default_btn.is_empty());
+            assert!(!s.install_btn.is_empty());
+        }
+    }
+}
