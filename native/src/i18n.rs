@@ -18,7 +18,7 @@ impl Lang {
         match self {
             Lang::En => "EN",
             Lang::Ru => "RU",
-            Lang::Zh => "中文",
+            Lang::Zh => "ZH",
             Lang::Es => "ES",
             Lang::De => "DE",
             Lang::Ja => "JA",
@@ -117,6 +117,8 @@ pub struct Strings {
     pub language_label: &'static str,
     pub set_default_btn: &'static str,
     pub install_btn: &'static str,
+    pub drop_hint: &'static str,
+    pub empty_btn: &'static str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -145,6 +147,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "Language",
             set_default_btn: "Set as Default Viewer",
             install_btn: "Install to System",
+            drop_hint: "Drop an image here or click Open",
+            empty_btn: "Open Image (Ctrl+O)",
         },
         Lang::Ru => Strings {
             zoom_out: "Уменьшить (-)",
@@ -170,6 +174,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "Язык",
             set_default_btn: "Сделать основным",
             install_btn: "Установить в систему",
+            drop_hint: "Перетащите фото сюда или нажмите Открыть",
+            empty_btn: "Открыть фото (Ctrl+O)",
         },
         Lang::Zh => Strings {
             zoom_out: "缩小 (-)",
@@ -195,6 +201,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "语言",
             set_default_btn: "设为默认看图软件",
             install_btn: "安装到系统",
+            drop_hint: "将图片拖放到此处或点击打开",
+            empty_btn: "打开图片 (Ctrl+O)",
         },
         Lang::Es => Strings {
             zoom_out: "Alejar (-)",
@@ -220,6 +228,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "Idioma",
             set_default_btn: "Visor predeterminado",
             install_btn: "Instalar en sistema",
+            drop_hint: "Arrastra una imagen aqui o pulsa Abrir",
+            empty_btn: "Abrir imagen (Ctrl+O)",
         },
         Lang::De => Strings {
             zoom_out: "Verkleinern (-)",
@@ -245,6 +255,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "Sprache",
             set_default_btn: "Als Standard festlegen",
             install_btn: "Im System installieren",
+            drop_hint: "Bild hierher ziehen oder Offnen klicken",
+            empty_btn: "Bild offnen (Ctrl+O)",
         },
         Lang::Ja => Strings {
             zoom_out: "縮小 (-)",
@@ -270,6 +282,8 @@ pub fn strings(lang: Lang) -> Strings {
             language_label: "言語",
             set_default_btn: "既定のビューアに設定",
             install_btn: "システムにインストール",
+            drop_hint: "画像をここにドロップまたは開く",
+            empty_btn: "画像を開く (Ctrl+O)",
         },
     }
 }

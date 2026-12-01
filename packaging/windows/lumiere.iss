@@ -60,4 +60,4 @@ Filename: "{app}\lumiere-native.exe"; Parameters: "--set-default"; Tasks: setdef
 Filename: "{app}\lumiere-native.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{app}\lumiere-native.exe"; Parameters: "--uninstall"; Flags: waituntilterminated runhidden
+Filename: "{app}\lumiere-native.exe"; Parameters: "--uninstall"; RunOnceId: "UnregisterLumiere"; Flags: waituntilterminated runhidden

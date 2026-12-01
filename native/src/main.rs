@@ -2,6 +2,7 @@
 
 mod hud;
 mod i18n;
+mod ipc;
 mod loader;
 mod platform;
 mod sidecar;
@@ -52,6 +53,7 @@ struct LumiereNativeApp {
     frames_rendered: u32,
     screenshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     lang: i18n::Lang,
+    ipc_rx: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
 }
 
 impl LumiereNativeApp {
@@ -92,6 +94,7 @@ impl LumiereNativeApp {
             frames_rendered: 0,
             screenshot_done: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             lang: i18n::load_lang(),
+            ipc_rx: None,
         };
         if let Some(p) = initial {
             app.open_path(&p);
@@ -453,6 +456,26 @@ impl eframe::App for LumiereNativeApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.ipc_rx.is_none() && self.screenshot_out.is_none() {
+            self.ipc_rx = ipc::start_listener(ipc::egui_ctx_wake::WakeHandle(ctx.clone()));
+        }
+        let mut incoming_paths = Vec::new();
+        let mut focus_requested = false;
+        if let Some(rx) = &self.ipc_rx {
+            while let Ok(msg) = rx.try_recv() {
+                focus_requested = true;
+                if let Some(p) = msg {
+                    incoming_paths.push(p);
+                }
+            }
+        }
+        for p in incoming_paths {
+            self.open_path(&p);
+        }
+        if focus_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+
         self.poll_loader(ctx);
         if self.atlas.is_none() {
             self.atlas = Some(HudAtlas::build(ctx, 614, 52));
@@ -545,6 +568,62 @@ impl eframe::App for LumiereNativeApp {
                     ui.painter().add(mesh);
                 } else if let Some(err) = &self.error_msg {
                     ui.painter().text(right_stage.center(), egui::Align2::CENTER_CENTER, err, egui::FontId::proportional(15.0), Color32::LIGHT_GRAY);
+                } else if self.files.is_empty() {
+                    let tr_empty = i18n::strings(self.lang);
+                    let card_rect = Rect::from_center_size(right_stage.center(), Vec2::new(380.0, 190.0));
+                    draw_superellipse_panel(
+                        ui.painter(),
+                        card_rect,
+                        5.5,
+                        Color32::from_rgba_unmultiplied(28, 31, 40, 232),
+                        Color32::from_rgba_unmultiplied(18, 20, 26, 240),
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
+                        64,
+                    );
+                    let mut open_now = false;
+                    let mut toast_msg: Option<String> = None;
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect.shrink(20.0)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(egui::RichText::new("Lumiere Viewer").strong().size(18.0).color(Color32::WHITE));
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(tr_empty.drop_hint).size(12.5).color(Color32::LIGHT_GRAY));
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                if ui.button(tr_empty.empty_btn).clicked() {
+                                    open_now = true;
+                                }
+                                if ui.button(tr_empty.set_default_btn).clicked() {
+                                    toast_msg = Some(match platform::set_as_default_viewer() {
+                                        Ok(m) | Err(m) => m,
+                                    });
+                                }
+                            });
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for &l in &i18n::Lang::ALL {
+                                    let sel = self.lang == l;
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(l.label()).size(11.0).color(if sel { Color32::BLACK } else { Color32::WHITE }),
+                                    )
+                                    .fill(if sel { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgba_unmultiplied(45, 48, 58, 220) })
+                                    .corner_radius(6.0);
+                                    if ui.add(btn).clicked() {
+                                        self.lang = l;
+                                        i18n::save_lang(l);
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    if open_now {
+                        if let Some(p) = rfd::FileDialog::new().pick_file() {
+                            self.open_path(&p);
+                        }
+                    }
+                    if let Some(m) = toast_msg {
+                        self.show_toast(m);
+                    }
                 }
 
                 if self.crop_mode && self.crop_rect.is_positive() {
@@ -993,6 +1072,10 @@ fn main() -> eframe::Result<()> {
             }
             i += 1;
         }
+    }
+
+    if screenshot_out.is_none() && ipc::try_send_to_existing(initial.as_deref()) {
+        return Ok(());
     }
 
     let mut viewport = egui::ViewportBuilder::default()
