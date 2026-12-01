@@ -67,27 +67,6 @@ fn crop_cursor_for_drag(drag: CropDrag, grabbing: bool) -> egui::CursorIcon {
     }
 }
 
-fn adjust_color_image(raw: &egui::ColorImage, exposure: f32, contrast: f32) -> egui::ColorImage {
-    if exposure.abs() < 0.001 && (contrast - 1.0).abs() < 0.001 {
-        return raw.clone();
-    }
-    let exp_mul = 2.0_f32.powf(exposure);
-    let mut pixels = Vec::with_capacity(raw.pixels.len());
-    for c in &raw.pixels {
-        let [r, g, b, a] = c.to_array();
-        let adj = |v: u8| -> u8 {
-            let f = (v as f32 / 255.0) * exp_mul;
-            let fc = (f - 0.5) * contrast + 0.5;
-            (fc.clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-        pixels.push(Color32::from_rgba_unmultiplied(adj(r), adj(g), adj(b), a));
-    }
-    egui::ColorImage {
-        size: raw.size,
-        pixels,
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ColorFormat {
     Hex,
@@ -145,11 +124,10 @@ struct LumiereNativeApp {
     current_tex: Option<TextureHandle>,
     current_size: [usize; 2],
     current_exif: loader::ExifInfo,
-    exposure: f32,
-    contrast: f32,
     eyedropper_mode: bool,
     eyedropper_fmt: ColorFormat,
     star_menu_open: bool,
+    star_menu_hover_ts: Instant,
     star_btn_rect: Rect,
     compare_tex: Option<TextureHandle>,
     compare_size: [usize; 2],
@@ -200,11 +178,10 @@ impl LumiereNativeApp {
             current_tex: None,
             current_size: [0, 0],
             current_exif: loader::ExifInfo::default(),
-            exposure: 0.0,
-            contrast: 1.0,
             eyedropper_mode: false,
             eyedropper_fmt: ColorFormat::Hex,
             star_menu_open: false,
+            star_menu_hover_ts: Instant::now(),
             star_btn_rect: Rect::NOTHING,
             compare_tex: None,
             compare_size: [0, 0],
@@ -280,8 +257,6 @@ impl LumiereNativeApp {
         let path = self.files[self.index].clone();
         self.state = self.store.get(&path);
         self.current_exif = loader::read_exif(&path);
-        self.exposure = 0.0;
-        self.contrast = 1.0;
         self.eyedropper_mode = false;
         self.fit_mode = true;
         self.pan = Vec2::ZERO;
@@ -314,8 +289,7 @@ impl LumiereNativeApp {
 
     fn rebuild_adjusted_texture(&mut self, ctx: &egui::Context) {
         if let Some(raw) = &self.current_raw {
-            let adj = adjust_color_image(raw, self.exposure, self.contrast);
-            self.current_tex = Some(ctx.load_texture("current_photo", adj, TextureOptions::LINEAR));
+            self.current_tex = Some(ctx.load_texture("current_photo", raw.clone(), TextureOptions::LINEAR));
         }
     }
 
@@ -371,15 +345,14 @@ impl LumiereNativeApp {
         let Some(raw) = &self.current_raw else {
             return;
         };
-        let adj = adjust_color_image(raw, self.exposure, self.contrast);
-        let bytes = adj.as_raw();
+        let bytes = raw.as_raw();
         let Ok(mut cb) = arboard::Clipboard::new() else {
             self.show_toast("Clipboard unavailable");
             return;
         };
         let img_data = arboard::ImageData {
-            width: adj.size[0],
-            height: adj.size[1],
+            width: raw.size[0],
+            height: raw.size[1],
             bytes: std::borrow::Cow::Borrowed(bytes),
         };
         match cb.set_image(img_data) {
@@ -1248,6 +1221,7 @@ impl eframe::App for LumiereNativeApp {
                                     }
                                     if star_resp.secondary_clicked() {
                                         self.star_menu_open = !self.star_menu_open;
+                                        self.star_menu_hover_ts = Instant::now();
                                     }
                                     if picasa_button(ui, &mut atlas, IconKind::Compare(self.compare_active), Vec2::new(32.0, 30.0), tr.compare, self.hud_alpha).clicked() {
                                         if !self.compare_active {
@@ -1351,33 +1325,45 @@ impl eframe::App for LumiereNativeApp {
                         Pos2::new(self.star_btn_rect.center().x, self.star_btn_rect.top() - 48.0),
                         Vec2::new(220.0, 74.0),
                     );
-                    ui.painter().rect(
-                        menu_rect,
-                        10.0,
-                        Color32::from_rgba_unmultiplied(24, 26, 34, 245),
-                        Stroke::new(1.0_f32, Color32::from_white_alpha(48)),
-                        egui::StrokeKind::Middle,
-                    );
-                    let starred_cnt = self.all_files.iter().filter(|p| self.store.get(p).starred).count();
-                    let cur_path_opt = self.files.get(self.index).cloned();
-                    let mut toggle_filter = false;
-                    let mut export_now = false;
-                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(menu_rect.shrink(10.0)), |ui| {
-                        let lbl = format!("{} ({})", tr.starred_only, starred_cnt);
-                        if ui.checkbox(&mut self.starred_only, lbl).changed() {
-                            toggle_filter = true;
-                        }
-                        ui.add_space(4.0);
-                        if ui.button(tr.export_starred).clicked() {
-                            export_now = true;
-                            self.star_menu_open = false;
-                        }
-                    });
-                    if toggle_filter {
-                        self.rebuild_file_filter(cur_path_opt);
+                    let hovered = pointer_pos
+                        .map(|p| menu_rect.expand(6.0).contains(p) || self.star_btn_rect.contains(p))
+                        .unwrap_or(false);
+                    if hovered {
+                        self.star_menu_hover_ts = Instant::now();
+                    } else if self.star_menu_hover_ts.elapsed() >= Duration::from_secs(3) {
+                        self.star_menu_open = false;
+                    } else {
+                        ctx.request_repaint_after(Duration::from_millis(200));
                     }
-                    if export_now {
-                        self.export_starred_to_folder();
+                    if self.star_menu_open {
+                        ui.painter().rect(
+                            menu_rect,
+                            10.0,
+                            Color32::from_rgba_unmultiplied(24, 26, 34, 245),
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(48)),
+                            egui::StrokeKind::Middle,
+                        );
+                        let starred_cnt = self.all_files.iter().filter(|p| self.store.get(p).starred).count();
+                        let cur_path_opt = self.files.get(self.index).cloned();
+                        let mut toggle_filter = false;
+                        let mut export_now = false;
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(menu_rect.shrink(10.0)), |ui| {
+                            let lbl = format!("{} ({})", tr.starred_only, starred_cnt);
+                            if ui.checkbox(&mut self.starred_only, lbl).changed() {
+                                toggle_filter = true;
+                            }
+                            ui.add_space(4.0);
+                            if ui.button(tr.export_starred).clicked() {
+                                export_now = true;
+                                self.star_menu_open = false;
+                            }
+                        });
+                        if toggle_filter {
+                            self.rebuild_file_filter(cur_path_opt);
+                        }
+                        if export_now {
+                            self.export_starred_to_folder();
+                        }
                     }
                 }
 
@@ -1407,7 +1393,6 @@ impl eframe::App for LumiereNativeApp {
                         Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
                     );
                     let mut toast_msg: Option<String> = None;
-                    let mut adj_changed = false;
                     let mut filter_toggled = false;
                     let mut do_export = false;
                     let mut do_copy_btn = false;
@@ -1467,23 +1452,11 @@ impl eframe::App for LumiereNativeApp {
                             ui.separator();
                             ui.add_space(8.0);
 
-                            // Quick photo tools (Exposure, Contrast, Eyedropper, Copy, Print)
+                            // Quick photo tools (Eyedropper, Copy, Print)
                             ui.label(egui::RichText::new(tr.tools_label).strong().size(12.5).color(Color32::WHITE));
-                            ui.add_space(4.0);
-                            if ui.add(egui::Slider::new(&mut self.exposure, -1.5..=1.5).text(tr.exposure_adj)).changed() {
-                                adj_changed = true;
-                            }
-                            if ui.add(egui::Slider::new(&mut self.contrast, 0.5..=2.0).text(tr.contrast_adj)).changed() {
-                                adj_changed = true;
-                            }
                             ui.add_space(4.0);
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                if ui.button(tr.reset_adj).clicked() {
-                                    self.exposure = 0.0;
-                                    self.contrast = 1.0;
-                                    adj_changed = true;
-                                }
                                 let eye_btn = egui::Button::new(
                                     egui::RichText::new(tr.eyedropper).color(if self.eyedropper_mode { Color32::BLACK } else { Color32::WHITE }),
                                 )
@@ -1552,9 +1525,6 @@ impl eframe::App for LumiereNativeApp {
                         });
                     });
 
-                    if adj_changed {
-                        self.rebuild_adjusted_texture(ctx);
-                    }
                     if filter_toggled {
                         self.rebuild_file_filter(cur_path_opt);
                     }
@@ -1636,11 +1606,13 @@ fn install_system_font(ctx: &egui::Context) {
         ("msyh", r"C:\Windows\Fonts\msyh.ttc"),
         ("yugothic", r"C:\Windows\Fonts\YuGothR.ttc"),
         ("msgothic", r"C:\Windows\Fonts\msgothic.ttc"),
+        ("nirmala", r"C:\Windows\Fonts\Nirmala.ttc"),
     ];
     #[cfg(target_os = "linux")]
     let candidates: &[(&str, &str)] = &[
         ("noto_cjk", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         ("noto_cjk_alt", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+        ("noto_deva", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
         ("dejavu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ];
     #[cfg(target_os = "macos")]
@@ -1738,8 +1710,11 @@ fn main() -> eframe::Result<()> {
                 "en" => Some(i18n::Lang::En),
                 "ru" => Some(i18n::Lang::Ru),
                 "zh" => Some(i18n::Lang::Zh),
+                "hi" => Some(i18n::Lang::Hi),
                 "es" => Some(i18n::Lang::Es),
                 "de" => Some(i18n::Lang::De),
+                "fr" => Some(i18n::Lang::Fr),
+                "pt" => Some(i18n::Lang::Pt),
                 "ja" => Some(i18n::Lang::Ja),
                 _ => None,
             };

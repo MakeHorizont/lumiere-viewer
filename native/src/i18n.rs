@@ -6,21 +6,29 @@ pub enum Lang {
     En,
     Ru,
     Zh,
+    Hi,
     Es,
     De,
+    Fr,
+    Pt,
     Ja,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 6] = [Lang::En, Lang::Ru, Lang::Zh, Lang::Es, Lang::De, Lang::Ja];
+    pub const ALL: [Lang; 9] = [
+        Lang::En, Lang::Ru, Lang::Zh, Lang::Hi, Lang::Es, Lang::De, Lang::Fr, Lang::Pt, Lang::Ja,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Lang::En => "EN",
             Lang::Ru => "RU",
             Lang::Zh => "ZH",
+            Lang::Hi => "HI",
             Lang::Es => "ES",
             Lang::De => "DE",
+            Lang::Fr => "FR",
+            Lang::Pt => "PT",
             Lang::Ja => "JA",
         }
     }
@@ -28,21 +36,14 @@ impl Lang {
     pub fn detect() -> Self {
         if let Some(loc) = sys_locale::get_locale() {
             let lower = loc.to_lowercase();
-            if lower.starts_with("ru") {
-                return Lang::Ru;
-            }
-            if lower.starts_with("zh") {
-                return Lang::Zh;
-            }
-            if lower.starts_with("es") {
-                return Lang::Es;
-            }
-            if lower.starts_with("de") {
-                return Lang::De;
-            }
-            if lower.starts_with("ja") {
-                return Lang::Ja;
-            }
+            if lower.starts_with("ru") { return Lang::Ru; }
+            if lower.starts_with("zh") { return Lang::Zh; }
+            if lower.starts_with("hi") { return Lang::Hi; }
+            if lower.starts_with("es") { return Lang::Es; }
+            if lower.starts_with("de") { return Lang::De; }
+            if lower.starts_with("fr") { return Lang::Fr; }
+            if lower.starts_with("pt") { return Lang::Pt; }
+            if lower.starts_with("ja") { return Lang::Ja; }
         }
         Lang::En
     }
@@ -157,9 +158,6 @@ pub struct Strings {
     pub starred_only: &'static str,
     pub export_starred: &'static str,
     pub tools_label: &'static str,
-    pub exposure_adj: &'static str,
-    pub contrast_adj: &'static str,
-    pub reset_adj: &'static str,
     pub eyedropper: &'static str,
     pub print_btn: &'static str,
     pub copy_btn: &'static str,
@@ -205,9 +203,6 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "Starred only",
             export_starred: "Export Starred...",
             tools_label: "Quick Tools",
-            exposure_adj: "Exposure",
-            contrast_adj: "Contrast",
-            reset_adj: "Reset",
             eyedropper: "Eyedropper (P)",
             print_btn: "Print (Ctrl+P)",
             copy_btn: "Copy (Ctrl+C)",
@@ -250,9 +245,6 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "Только избранные",
             export_starred: "Экспорт избранных...",
             tools_label: "Инструменты",
-            exposure_adj: "Экспозиция",
-            contrast_adj: "Контраст",
-            reset_adj: "Сброс",
             eyedropper: "Пипетка (P)",
             print_btn: "Печать (Ctrl+P)",
             copy_btn: "Копировать (Ctrl+C)",
@@ -295,13 +287,52 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "仅看星标",
             export_starred: "导出星标...",
             tools_label: "快捷工具",
-            exposure_adj: "曝光",
-            contrast_adj: "对比度",
-            reset_adj: "重置",
             eyedropper: "取色器 (P)",
             print_btn: "打印 (Ctrl+P)",
             copy_btn: "复制 (Ctrl+C)",
             disable_fav_banner: "仅看星标模式  ·  关闭？",
+        },
+        Lang::Hi => Strings {
+            zoom_out: "छोटा करें (-)",
+            zoom_in: "बड़ा करें (+)",
+            actual_11: "1:1 आकार (1)",
+            previous: "पिछला (A / Left)",
+            slideshow: "स्लाइडशो (S)",
+            next: "अगला (D / Right)",
+            rotate_left: "बाएं घुमाएं ([)",
+            rotate_right: "दाएं घुमाएं (])",
+            flip_h: "क्षैतिज पलटें (H)",
+            star: "पसंदीदा (B)",
+            compare: "तुलना (C)",
+            crop: "काटें (X)",
+            info: "जानकारी और सेटिंग्स (I)",
+            open: "खोलें (Ctrl+O)",
+            delete: "ट्रैश में भेजें (Del)",
+            close: "बंद करें (Esc)",
+            image_info: "फ़ोटो जानकारी",
+            file_label: "फ़ाइल",
+            dimensions_label: "आकार",
+            size_label: "माप",
+            language_label: "भाषा",
+            set_default_btn: "डिफ़ॉल्ट व्यूअर बनाएं",
+            install_btn: "सिस्टम में इंस्टॉल करें",
+            drop_hint: "यहाँ छवि छोड़ें या खोलें पर क्लिक करें",
+            empty_btn: "छवि खोलें (Ctrl+O)",
+            camera_label: "कैमरा",
+            lens_label: "लेंस",
+            exposure_label: "शटर",
+            aperture_label: "अपर्चर",
+            iso_label: "ISO",
+            focal_label: "फोकल लंबाई",
+            date_label: "तिथि",
+            favorites_label: "पसंदीदा",
+            starred_only: "केवल पसंदीदा",
+            export_starred: "पसंदीदा निर्यात करें...",
+            tools_label: "त्वरित उपकरण",
+            eyedropper: "आईड्रॉपर (P)",
+            print_btn: "प्रिंट (Ctrl+P)",
+            copy_btn: "कॉपी (Ctrl+C)",
+            disable_fav_banner: "पसंदीदा फ़िल्टर सक्रिय  ·  बंद करें?",
         },
         Lang::Es => Strings {
             zoom_out: "Alejar (-)",
@@ -340,9 +371,6 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "Solo favoritos",
             export_starred: "Exportar favoritos...",
             tools_label: "Herramientas",
-            exposure_adj: "Exposicion",
-            contrast_adj: "Contraste",
-            reset_adj: "Restablecer",
             eyedropper: "Cuentagotas (P)",
             print_btn: "Imprimir (Ctrl+P)",
             copy_btn: "Copiar (Ctrl+C)",
@@ -385,13 +413,94 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "Nur Favoriten",
             export_starred: "Favoriten exportieren...",
             tools_label: "Werkzeuge",
-            exposure_adj: "Belichtung",
-            contrast_adj: "Kontrast",
-            reset_adj: "Zurucksetzen",
             eyedropper: "Pipette (P)",
             print_btn: "Drucken (Ctrl+P)",
             copy_btn: "Kopieren (Ctrl+C)",
             disable_fav_banner: "Favoritenfilter aktiv  ·  Deaktivieren?",
+        },
+        Lang::Fr => Strings {
+            zoom_out: "Zoom arriere (-)",
+            zoom_in: "Zoom avant (+)",
+            actual_11: "Taille 1:1 (1)",
+            previous: "Precedent (A / Gauche)",
+            slideshow: "Diaporama (S)",
+            next: "Suivant (D / Droite)",
+            rotate_left: "Pivoter a gauche ([)",
+            rotate_right: "Pivoter a droite (])",
+            flip_h: "Symetrie horizontale (H)",
+            star: "Favori (B)",
+            compare: "Comparer (C)",
+            crop: "Rogner (X)",
+            info: "Infos et parametres (I)",
+            open: "Ouvrir (Ctrl+O)",
+            delete: "Mettre a la corbeille (Del)",
+            close: "Fermer (Esc)",
+            image_info: "Infos de l'image",
+            file_label: "Fichier",
+            dimensions_label: "Dimensions",
+            size_label: "Taille",
+            language_label: "Langue",
+            set_default_btn: "Definir par defaut",
+            install_btn: "Installer",
+            drop_hint: "Deposez une image ici ou cliquez sur Ouvrir",
+            empty_btn: "Ouvrir une image (Ctrl+O)",
+            camera_label: "Appareil",
+            lens_label: "Objectif",
+            exposure_label: "Vitesse",
+            aperture_label: "Ouverture",
+            iso_label: "ISO",
+            focal_label: "Focale",
+            date_label: "Date",
+            favorites_label: "Favoris",
+            starred_only: "Favoris uniquement",
+            export_starred: "Exporter les favoris...",
+            tools_label: "Outils rapides",
+            eyedropper: "Pipette (P)",
+            print_btn: "Imprimer (Ctrl+P)",
+            copy_btn: "Copier (Ctrl+C)",
+            disable_fav_banner: "Filtre favoris actif  ·  Desactiver ?",
+        },
+        Lang::Pt => Strings {
+            zoom_out: "Reduzir (-)",
+            zoom_in: "Ampliar (+)",
+            actual_11: "Escala 1:1 (1)",
+            previous: "Anterior (A / Esq)",
+            slideshow: "Apresentacao (S)",
+            next: "Proximo (D / Dir)",
+            rotate_left: "Girar a esquerda ([)",
+            rotate_right: "Girar a direita (])",
+            flip_h: "Inverter horizontal (H)",
+            star: "Favorito (B)",
+            compare: "Comparar (C)",
+            crop: "Cortar (X)",
+            info: "Info e definicoes (I)",
+            open: "Abrir (Ctrl+O)",
+            delete: "Mover para lixeira (Del)",
+            close: "Fechar (Esc)",
+            image_info: "Informacoes da imagem",
+            file_label: "Arquivo",
+            dimensions_label: "Dimensoes",
+            size_label: "Tamanho",
+            language_label: "Idioma",
+            set_default_btn: "Definir como padrao",
+            install_btn: "Instalar no sistema",
+            drop_hint: "Arraste uma imagem ou clique em Abrir",
+            empty_btn: "Abrir imagem (Ctrl+O)",
+            camera_label: "Camera",
+            lens_label: "Lente",
+            exposure_label: "Obturador",
+            aperture_label: "Abertura",
+            iso_label: "ISO",
+            focal_label: "Focal",
+            date_label: "Data",
+            favorites_label: "Favoritos",
+            starred_only: "Somente favoritos",
+            export_starred: "Exportar favoritos...",
+            tools_label: "Ferramentas",
+            eyedropper: "Conta-gotas (P)",
+            print_btn: "Imprimir (Ctrl+P)",
+            copy_btn: "Copiar (Ctrl+C)",
+            disable_fav_banner: "Filtro de favoritos ativo  ·  Desativar?",
         },
         Lang::Ja => Strings {
             zoom_out: "縮小 (-)",
@@ -430,9 +539,6 @@ pub fn strings(lang: Lang) -> Strings {
             starred_only: "お気に入りのみ",
             export_starred: "お気に入りを書き出し...",
             tools_label: "クイックツール",
-            exposure_adj: "露出",
-            contrast_adj: "コントラスト",
-            reset_adj: "リセット",
             eyedropper: "スポイト (P)",
             print_btn: "印刷 (Ctrl+P)",
             copy_btn: "コピー (Ctrl+C)",
