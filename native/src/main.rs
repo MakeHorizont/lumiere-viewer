@@ -653,17 +653,6 @@ impl LumiereNativeApp {
                         }
                         _ => {}
                     }
-                } else if let egui::Event::Text(t) = ev {
-                    if t.eq_ignore_ascii_case("ф") || t == "Ф" {
-                        if !self.files.is_empty() {
-                            let prev = (self.index + self.files.len() - 1) % self.files.len();
-                            self.go_to(prev);
-                        }
-                    } else if t.eq_ignore_ascii_case("в") || t == "В" {
-                        if !self.files.is_empty() {
-                            self.go_to((self.index + 1) % self.files.len());
-                        }
-                    }
                 }
             }
 
@@ -978,6 +967,8 @@ impl eframe::App for LumiereNativeApp {
                 }
 
                 // Free drag / crop / minimap / eyedropper / click-empty-to-close
+                // Skip full-stage interact when empty so welcome card buttons receive clicks.
+                if !self.files.is_empty() {
                 let interact_stage = if self.show_info {
                     Rect::from_min_max(right_stage.min, Pos2::new((right_stage.right() - 360.0).max(right_stage.left() + 40.0), right_stage.max.y))
                 } else {
@@ -1132,6 +1123,7 @@ impl eframe::App for LumiereNativeApp {
                         self.zoom = 1.0;
                     }
                     self.pan = Vec2::ZERO;
+                }
                 }
 
                 // Floating Close & Bottom Picasa Dock (Caption + 4x SSAA Capsule + Filmstrip)
