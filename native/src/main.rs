@@ -825,8 +825,12 @@ impl eframe::App for LumiereNativeApp {
                     } else {
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
                     };
+                    let unrot_rect = Rect::from_center_size(
+                        img_rect.center(),
+                        Vec2::new(self.current_size[0] as f32, self.current_size[1] as f32) * self.zoom,
+                    );
                     let mut mesh = egui::Mesh::with_texture(tex.id());
-                    mesh.add_rect_with_uv(img_rect, uv, Color32::WHITE);
+                    mesh.add_rect_with_uv(unrot_rect, uv, Color32::WHITE);
                     if self.state.rotation != 0 {
                         let rot = egui::emath::Rot2::from_angle((self.state.rotation as f32).to_radians());
                         let c = img_rect.center();
@@ -1294,7 +1298,23 @@ impl eframe::App for LumiereNativeApp {
                                     let trect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(74.0, 52.0));
                                     ui.painter().rect_filled(trect, 3.0, Color32::from_rgba_unmultiplied(32, 32, 38, (220.0 * self.hud_alpha) as u8));
                                     if let Some(ttex) = self.thumb_texs.get(&path) {
-                                        ui.painter().image(ttex.id(), trect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_white_alpha((255.0 * self.hud_alpha) as u8));
+                                        let [tw, th] = ttex.size();
+                                        let uv = if tw > 0 && th > 0 {
+                                            let src_ar = tw as f32 / th as f32;
+                                            let dst_ar = 74.0 / 52.0;
+                                            if src_ar < dst_ar {
+                                                let v_pad = (1.0 - src_ar / dst_ar) * 0.5;
+                                                Rect::from_min_max(Pos2::new(0.0, v_pad), Pos2::new(1.0, 1.0 - v_pad))
+                                            } else if src_ar > dst_ar {
+                                                let u_pad = (1.0 - dst_ar / src_ar) * 0.5;
+                                                Rect::from_min_max(Pos2::new(u_pad, 0.0), Pos2::new(1.0 - u_pad, 1.0))
+                                            } else {
+                                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+                                            }
+                                        } else {
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+                                        };
+                                        ui.painter().image(ttex.id(), trect, uv, Color32::from_white_alpha((255.0 * self.hud_alpha) as u8));
                                     } else {
                                         self.loader.request(path.clone(), true);
                                     }
@@ -1330,7 +1350,7 @@ impl eframe::App for LumiereNativeApp {
                         .unwrap_or(false);
                     if hovered {
                         self.star_menu_hover_ts = Instant::now();
-                    } else if self.star_menu_hover_ts.elapsed() >= Duration::from_secs(3) {
+                    } else if self.star_menu_hover_ts.elapsed() >= Duration::from_secs(2) {
                         self.star_menu_open = false;
                     } else {
                         ctx.request_repaint_after(Duration::from_millis(200));
