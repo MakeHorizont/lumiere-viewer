@@ -948,7 +948,16 @@ fn main() -> eframe::Result<()> {
     let mut screenshot_out: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--install" {
+        if args[i] == "--register" {
+            match platform::register_only() {
+                Ok(m) => println!("{}", m),
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        } else if args[i] == "--install" {
             match platform::install_self() {
                 Ok(m) => println!("{}", m),
                 Err(e) => {

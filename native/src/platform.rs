@@ -43,6 +43,20 @@ pub fn reveal_in_file_manager(path: &Path) {
     }
 }
 
+pub fn register_only() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        register_windows_associations(&exe)?;
+        Ok(format!("Registered associations for {}", exe.display()))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = exe;
+        install_self()
+    }
+}
+
 pub fn install_self() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
