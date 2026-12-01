@@ -5,7 +5,7 @@
   #define BinPath "..\..\native\target\release\lumiere-native.exe"
 #endif
 #ifndef AppVer
-  #define AppVer "1.0.9"
+  #define AppVer "1.0.10"
 #endif
 
 [Setup]

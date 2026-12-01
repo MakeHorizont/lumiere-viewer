@@ -519,6 +519,7 @@ impl LumiereNativeApp {
         let mut do_crop = false;
         let mut do_copy = false;
         let mut do_print = false;
+        let mut do_close = false;
         ctx.input(|i| {
             for ev in &i.events {
                 if let egui::Event::Key {
@@ -539,7 +540,7 @@ impl LumiereNativeApp {
                                 self.compare_active = false;
                                 self.compare_tex = None;
                             } else {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                do_close = true;
                             }
                         }
                         egui::Key::Enter if self.crop_mode => {
@@ -662,6 +663,9 @@ impl LumiereNativeApp {
                 }
             }
         });
+        if do_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if do_crop {
             self.apply_crop(img_rect);
         }
