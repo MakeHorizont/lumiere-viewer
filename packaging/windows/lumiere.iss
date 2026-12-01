@@ -4,10 +4,13 @@
 #ifndef BinPath
   #define BinPath "..\..\native\target\release\lumiere-native.exe"
 #endif
+#ifndef AppVer
+  #define AppVer "1.0.9"
+#endif
 
 [Setup]
 AppName=Lumiere Viewer
-AppVersion=1.0.1
+AppVersion={#AppVer}
 AppPublisher=MakeHorizont
 AppPublisherURL=https://github.com/MakeHorizont/lumiere-viewer
 AppSupportURL=https://github.com/MakeHorizont/lumiere-viewer/issues
