@@ -99,6 +99,11 @@ impl LumiereNativeApp {
         if let Some(p) = initial {
             app.open_path(&p);
         }
+        if app.screenshot_out.is_none() && i18n::take_first_run_default_flag() {
+            if let Ok(msg) = platform::set_as_default_viewer() {
+                app.show_toast(msg);
+            }
+        }
         app
     }
 
@@ -991,9 +996,10 @@ impl eframe::App for LumiereNativeApp {
     }
 }
 
-fn install_system_font(ctx: &egui::Context) {
+fn install_system_font(_ctx: &egui::Context) {
     #[cfg(windows)]
     {
+        let ctx = _ctx;
         if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
             let mut fonts = egui::FontDefinitions::default();
             fonts.font_data.insert(

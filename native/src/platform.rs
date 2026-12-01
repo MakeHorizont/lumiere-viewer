@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "windows")]
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".apng",
     ".webp", ".gif", ".bmp", ".ico", ".tiff", ".tif", ".tga",
@@ -110,11 +111,14 @@ pub fn install_self() -> Result<String, String> {
         );
         std::fs::write(app_dir.join("lumiere-viewer.desktop"), desktop).map_err(|e| e.to_string())?;
         let _ = std::process::Command::new("update-desktop-database").arg(&app_dir).status();
-        Ok(format!("Installed to {}", target_bin.display()))
+        apply_xdg_mime_defaults();
+        Ok(format!("Installed & set default at {}", target_bin.display()))
     }
     #[cfg(target_os = "macos")]
     {
-        Ok(format!("Ready at {} (drag Lumiere Viewer.app to /Applications)", exe.display()))
+        register_macos_launchservices(&exe);
+        let _ = apply_macos_duti();
+        Ok(format!("Registered {}", exe.display()))
     }
 }
 
@@ -152,7 +156,49 @@ pub fn uninstall_self() -> Result<String, String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn apply_xdg_mime_defaults() {
+    for mime in IMAGE_MIMES {
+        let _ = std::process::Command::new("xdg-mime")
+            .args(["default", "lumiere-viewer.desktop", mime])
+            .status();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn register_macos_launchservices(exe: &Path) {
+    if let Some(app_bundle) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+        if app_bundle.extension().and_then(|s| s.to_str()) == Some("app") {
+            let lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+            let _ = std::process::Command::new(lsreg)
+                .args(["-f", &app_bundle.to_string_lossy()])
+                .status();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_duti() -> bool {
+    let utis = [
+        "public.jpeg", "public.png", "org.webmproject.webp",
+        "com.compuserve.gif", "com.microsoft.bmp", "public.tiff", "com.microsoft.ico",
+    ];
+    let mut any_ok = false;
+    for uti in utis {
+        if let Ok(st) = std::process::Command::new("duti")
+            .args(["-s", "io.github.makehorizont.lumiere-viewer", uti, "all"])
+            .status()
+        {
+            if st.success() {
+                any_ok = true;
+            }
+        }
+    }
+    any_ok
+}
+
 pub fn set_as_default_viewer() -> Result<String, String> {
+    crate::i18n::mark_default_prompted();
     #[cfg(target_os = "windows")]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -160,24 +206,27 @@ pub fn set_as_default_viewer() -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let _ = std::process::Command::new("cmd")
-            .args(["/c", "start", "", "ms-settings:defaultapps"])
+            .args(["/c", "start", "", "ms-settings:defaultapps?registeredAppUser=LumiereViewer"])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
-        Ok("Registered! Select Lumiere Viewer in Windows Default Apps.".to_string())
+        Ok("Click 'Set default' in the opened Windows Settings card.".to_string())
     }
     #[cfg(target_os = "linux")]
     {
         let _ = install_self();
-        for mime in IMAGE_MIMES {
-            let _ = std::process::Command::new("xdg-mime")
-                .args(["default", "lumiere-viewer.desktop", mime])
-                .status();
-        }
+        apply_xdg_mime_defaults();
         Ok("Set as default image viewer via xdg-mime.".to_string())
     }
     #[cfg(target_os = "macos")]
     {
-        Ok("In Finder: Get Info on an image -> Open With -> Lumiere Viewer -> Change All.".to_string())
+        if let Ok(exe) = std::env::current_exe() {
+            register_macos_launchservices(&exe);
+        }
+        if apply_macos_duti() {
+            Ok("Set as default image viewer via duti.".to_string())
+        } else {
+            Ok("Finder: Get Info on an image -> Open With -> Lumiere Viewer -> Change All.".to_string())
+        }
     }
 }
 
@@ -218,6 +267,8 @@ fn register_windows_associations(exe: &Path) -> Result<(), String> {
     for ext in IMAGE_EXTENSIONS {
         let assoc_key = r"HKCU\Software\LumiereViewer\Capabilities\FileAssociations";
         run_reg(&["add", assoc_key, "/v", ext, "/d", "LumiereViewer.Image", "/f"])?;
+        let ext_class = format!(r"HKCU\Software\Classes\{}", ext);
+        let _ = run_reg(&["add", &ext_class, "/ve", "/d", "LumiereViewer.Image", "/f"]);
         let ow_key = format!(r"HKCU\Software\Classes\{}\OpenWithProgids", ext);
         run_reg(&["add", &ow_key, "/v", "LumiereViewer.Image", "/t", "REG_NONE", "/d", "", "/f"])?;
     }

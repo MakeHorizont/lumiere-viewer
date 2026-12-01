@@ -92,6 +92,11 @@ jobs:
           set -e
           if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
           if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi
+          if [ -n "${SUDO_USER:-}" ] && command -v xdg-mime >/dev/null 2>&1; then
+            for m in image/jpeg image/png image/webp image/gif image/bmp image/tiff image/x-tga image/x-icon; do
+              su - "$SUDO_USER" -c "xdg-mime default lumiere-viewer.desktop $m" >/dev/null 2>&1 || true
+            done
+          fi
           EOF
           cat > "$DEB_ROOT/DEBIAN/prerm" << 'EOF'
           #!/bin/sh

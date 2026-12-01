@@ -51,6 +51,8 @@ impl Lang {
 #[derive(Serialize, Deserialize, Default)]
 struct AppConfig {
     lang: Option<Lang>,
+    #[serde(default)]
+    default_prompted: bool,
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -68,28 +70,53 @@ fn config_path() -> Option<PathBuf> {
     }
 }
 
-pub fn load_lang() -> Lang {
+fn load_config() -> AppConfig {
     if let Some(p) = config_path() {
         if let Ok(raw) = std::fs::read_to_string(&p) {
             if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
-                if let Some(l) = cfg.lang {
-                    return l;
-                }
+                return cfg;
             }
         }
     }
-    Lang::detect()
+    AppConfig::default()
 }
 
-pub fn save_lang(lang: Lang) {
+fn save_config(cfg: &AppConfig) {
     if let Some(p) = config_path() {
         if let Some(parent) = p.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let cfg = AppConfig { lang: Some(lang) };
-        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+        if let Ok(json) = serde_json::to_string_pretty(cfg) {
             let _ = std::fs::write(p, json);
         }
+    }
+}
+
+pub fn load_lang() -> Lang {
+    load_config().lang.unwrap_or_else(Lang::detect)
+}
+
+pub fn save_lang(lang: Lang) {
+    let mut cfg = load_config();
+    cfg.lang = Some(lang);
+    save_config(&cfg);
+}
+
+pub fn take_first_run_default_flag() -> bool {
+    let mut cfg = load_config();
+    if cfg.default_prompted {
+        return false;
+    }
+    cfg.default_prompted = true;
+    save_config(&cfg);
+    true
+}
+
+pub fn mark_default_prompted() {
+    let mut cfg = load_config();
+    if !cfg.default_prompted {
+        cfg.default_prompted = true;
+        save_config(&cfg);
     }
 }
 
