@@ -12,32 +12,41 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
       - name: Build release binary
-        run: cargo build --release --manifest-path native/Cargo.toml
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path native/Cargo.toml
       - name: Package portable ZIP
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/portable | Out-Null
-          Copy-Item native/target/release/lumiere-native.exe dist/portable/
-          Copy-Item packaging/windows/install.bat dist/portable/
-          Compress-Archive -Path dist/portable/* -DestinationPath dist/lumiere-viewer-windows-x86_64.zip -Force
+          New-Item -ItemType Directory -Force -Path dist/portable-${{ matrix.arch }} | Out-Null
+          Copy-Item native/target/${{ matrix.target }}/release/lumiere-native.exe dist/portable-${{ matrix.arch }}/
+          Copy-Item packaging/windows/install.bat dist/portable-${{ matrix.arch }}/
+          Compress-Archive -Path dist/portable-${{ matrix.arch }}/* -DestinationPath dist/lumiere-viewer-windows-${{ matrix.arch }}.zip -Force
       - name: Build Inno Setup installer
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows/lumiere.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DArch=${{ matrix.arch }} /DBinPath="..\..\native\target\${{ matrix.target }}\release\lumiere-native.exe" packaging/windows/lumiere.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-artifacts
+          name: windows-${{ matrix.arch }}
           path: |
-            dist/lumiere-viewer-windows-x86_64.zip
-            dist/lumiere-viewer-windows-x86_64-setup.exe
+            dist/lumiere-viewer-windows-${{ matrix.arch }}.zip
+            dist/lumiere-viewer-windows-${{ matrix.arch }}-setup.exe
 
   build-linux:
     runs-on: ubuntu-latest

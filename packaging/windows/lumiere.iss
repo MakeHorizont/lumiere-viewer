@@ -1,6 +1,13 @@
+#ifndef Arch
+  #define Arch "x86_64"
+#endif
+#ifndef BinPath
+  #define BinPath "..\..\native\target\release\lumiere-native.exe"
+#endif
+
 [Setup]
 AppName=Lumiere Viewer
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppPublisher=MakeHorizont
 AppPublisherURL=https://github.com/MakeHorizont/lumiere-viewer
 AppSupportURL=https://github.com/MakeHorizont/lumiere-viewer/issues
@@ -11,7 +18,14 @@ SetupIconFile=..\..\assets\icon.ico
 WizardImageFile=..\..\assets\wizard_banner.bmp
 WizardSmallImageFile=..\..\assets\wizard_small.bmp
 OutputDir=..\..\dist
-OutputBaseFilename=lumiere-viewer-windows-x86_64-setup
+OutputBaseFilename=lumiere-viewer-windows-{#Arch}-setup
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 Compression=lzma2/max
 SolidCompression=yes
 PrivilegesRequired=lowest
@@ -47,7 +61,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "setdefault"; Description: "{cm:SetDefaultTask}"; GroupDescription: "{cm:AssocGroup}"
 
 [Files]
-Source: "..\..\native\target\release\lumiere-native.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinPath}"; DestDir: "{app}"; DestName: "lumiere-native.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Lumiere Viewer"; Filename: "{app}\lumiere-native.exe"
