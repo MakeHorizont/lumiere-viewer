@@ -17,6 +17,56 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CropDrag {
+    None,
+    New,
+    Move,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+fn hit_test_crop_handle(rect: Rect, pos: Pos2) -> CropDrag {
+    if !rect.is_positive() {
+        return CropDrag::New;
+    }
+    let r = 10.0;
+    let near_l = (pos.x - rect.left()).abs() <= r;
+    let near_r = (pos.x - rect.right()).abs() <= r;
+    let near_t = (pos.y - rect.top()).abs() <= r;
+    let near_b = (pos.y - rect.bottom()).abs() <= r;
+    let in_x = pos.x >= rect.left() - r && pos.x <= rect.right() + r;
+    let in_y = pos.y >= rect.top() - r && pos.y <= rect.bottom() + r;
+
+    if near_l && near_t { return CropDrag::TopLeft; }
+    if near_r && near_t { return CropDrag::TopRight; }
+    if near_l && near_b { return CropDrag::BottomLeft; }
+    if near_r && near_b { return CropDrag::BottomRight; }
+    if near_l && in_y { return CropDrag::Left; }
+    if near_r && in_y { return CropDrag::Right; }
+    if near_t && in_x { return CropDrag::Top; }
+    if near_b && in_x { return CropDrag::Bottom; }
+    if rect.contains(pos) { return CropDrag::Move; }
+    CropDrag::New
+}
+
+fn crop_cursor_for_drag(drag: CropDrag, grabbing: bool) -> egui::CursorIcon {
+    match drag {
+        CropDrag::TopLeft | CropDrag::BottomRight => egui::CursorIcon::ResizeNwSe,
+        CropDrag::TopRight | CropDrag::BottomLeft => egui::CursorIcon::ResizeNeSw,
+        CropDrag::Left | CropDrag::Right => egui::CursorIcon::ResizeHorizontal,
+        CropDrag::Top | CropDrag::Bottom => egui::CursorIcon::ResizeVertical,
+        CropDrag::Move => if grabbing { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab },
+        CropDrag::New | CropDrag::None => egui::CursorIcon::Crosshair,
+    }
+}
+
 struct LumiereNativeApp {
     files: Vec<PathBuf>,
     index: usize,
@@ -27,6 +77,8 @@ struct LumiereNativeApp {
     compare_tex: Option<TextureHandle>,
     compare_size: [usize; 2],
     compare_active: bool,
+    compare_pan: Vec2,
+    compare_zoom: f32,
     thumb_texs: HashMap<PathBuf, TextureHandle>,
     state: ImageState,
     fit_mode: bool,
@@ -37,8 +89,9 @@ struct LumiereNativeApp {
     mini_rect: Rect,
     mini_scale: f32,
     crop_mode: bool,
-    cropping: bool,
+    crop_drag: CropDrag,
     crop_start: Pos2,
+    crop_orig_rect: Rect,
     crop_rect: Rect,
     slideshow: bool,
     last_slide: Instant,
@@ -68,6 +121,8 @@ impl LumiereNativeApp {
             compare_tex: None,
             compare_size: [0, 0],
             compare_active: false,
+            compare_pan: Vec2::ZERO,
+            compare_zoom: 1.0,
             thumb_texs: HashMap::new(),
             state: ImageState::default(),
             fit_mode: true,
@@ -78,8 +133,9 @@ impl LumiereNativeApp {
             mini_rect: Rect::NOTHING,
             mini_scale: 1.0,
             crop_mode: false,
-            cropping: false,
+            crop_drag: CropDrag::None,
             crop_start: Pos2::ZERO,
+            crop_orig_rect: Rect::NOTHING,
             crop_rect: Rect::NOTHING,
             slideshow: false,
             last_slide: Instant::now(),
@@ -384,6 +440,8 @@ impl LumiereNativeApp {
                                     self.compare_tex = Some(tex);
                                     self.compare_size = self.current_size;
                                     self.compare_active = true;
+                                    self.compare_pan = Vec2::ZERO;
+                                    self.compare_zoom = 1.0;
                                 }
                             } else {
                                 self.compare_active = false;
@@ -517,6 +575,8 @@ impl eframe::App for LumiereNativeApp {
             .frame(egui::Frame::NONE.fill(Color32::from_black_alpha(195)))
             .show(ctx, |ui| {
                 let stage = ui.max_rect();
+                let shift_held = ctx.input(|i| i.modifiers.shift);
+                let scroll = ctx.input(|i| i.raw_scroll_delta.y);
                 let right_stage = if self.compare_active {
                     let half = stage.width() * 0.5;
                     let left = Rect::from_min_max(stage.min, Pos2::new(stage.min.x + half - 2.0, stage.max.y));
@@ -524,11 +584,37 @@ impl eframe::App for LumiereNativeApp {
                         let cw = self.compare_size[0] as f32;
                         let ch = self.compare_size[1] as f32;
                         if cw > 0.0 && ch > 0.0 {
-                            let scale = ((left.width() - 24.0) / cw).min((left.height() - 24.0) / ch).min(1.0);
-                            let crect = Rect::from_center_size(left.center(), Vec2::new(cw * scale, ch * scale));
+                            let fit_scale = ((left.width() - 24.0) / cw).min((left.height() - 24.0) / ch).min(1.0);
+                            if scroll.abs() > 0.1 && !in_bottom && pointer_pos.map(|p| left.contains(p)).unwrap_or(false) {
+                                let factor = if scroll > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                                let old_z = self.compare_zoom;
+                                let new_z = (old_z * factor).clamp(0.1, 20.0);
+                                let anchor = pointer_pos.unwrap_or(left.center());
+                                let rel = anchor - left.center() - self.compare_pan;
+                                self.compare_pan = anchor - left.center() - rel * (new_z / old_z);
+                                self.compare_zoom = new_z;
+                            }
+                            let eff = fit_scale * self.compare_zoom;
+                            let crect = Rect::from_center_size(left.center() + self.compare_pan, Vec2::new(cw * eff, ch * eff));
                             ui.painter().image(ctex.id(), crect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+
+                            let left_resp = ui.interact(left, ui.id().with("compare_left"), Sense::drag());
+                            if left_resp.hovered() && !in_bottom {
+                                ctx.set_cursor_icon(if left_resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                            }
+                            if left_resp.dragged() {
+                                let delta = left_resp.drag_delta();
+                                self.compare_pan += delta;
+                                if shift_held {
+                                    self.pan += delta;
+                                }
+                            }
                         }
                     }
+                    ui.painter().line_segment(
+                        [Pos2::new(stage.min.x + half, stage.min.y), Pos2::new(stage.min.x + half, stage.max.y)],
+                        Stroke::new(1.5, Color32::from_white_alpha(55)),
+                    );
                     Rect::from_min_max(Pos2::new(stage.min.x + half + 2.0, stage.min.y), stage.max)
                 } else {
                     stage
@@ -538,8 +624,7 @@ impl eframe::App for LumiereNativeApp {
                     self.zoom = self.compute_fit_zoom(right_stage);
                 }
 
-                let scroll = ctx.input(|i| i.raw_scroll_delta.y);
-                if scroll.abs() > 0.1 && self.current_tex.is_some() && !in_bottom {
+                if scroll.abs() > 0.1 && self.current_tex.is_some() && !in_bottom && pointer_pos.map(|p| right_stage.contains(p)).unwrap_or(true) {
                     let factor = if scroll > 0.0 { 1.15 } else { 1.0 / 1.15 };
                     let old_z = self.zoom;
                     let new_z = (old_z * factor).clamp(0.05, 20.0);
@@ -631,25 +716,66 @@ impl eframe::App for LumiereNativeApp {
                     }
                 }
 
-                if self.crop_mode && self.crop_rect.is_positive() {
-                    let sel = self.crop_rect.intersect(img_rect);
-                    if sel.is_positive() {
-                        ui.painter().rect(
-                            sel,
-                            0.0,
-                            Color32::from_rgba_unmultiplied(56, 189, 248, 35),
-                            Stroke::new(1.8_f32, Color32::from_rgb(56, 189, 248)),
-                            egui::StrokeKind::Middle,
-                        );
-                        let wpx = (sel.width() / self.zoom).round() as i32;
-                        let hpx = (sel.height() / self.zoom).round() as i32;
-                        ui.painter().text(
-                            Pos2::new(sel.left() + 6.0, (sel.top() - 16.0).max(10.0)),
-                            egui::Align2::LEFT_TOP,
-                            format!("{} x {} (Enter)", wpx, hpx),
-                            egui::FontId::proportional(12.0),
-                            Color32::WHITE,
-                        );
+                if self.crop_mode {
+                    if !in_bottom {
+                        if let Some(p) = pointer_pos {
+                            if right_stage.contains(p) {
+                                let hover_drag = if self.crop_drag != CropDrag::None {
+                                    self.crop_drag
+                                } else {
+                                    hit_test_crop_handle(self.crop_rect.intersect(img_rect), p)
+                                };
+                                ctx.set_cursor_icon(crop_cursor_for_drag(hover_drag, self.crop_drag != CropDrag::None));
+                            }
+                        }
+                    }
+                    if self.crop_rect.is_positive() {
+                        let sel = self.crop_rect.intersect(img_rect);
+                        if sel.is_positive() {
+                            let mask = Color32::from_black_alpha(145);
+                            // 4 darkened regions outside selection
+                            ui.painter().rect_filled(Rect::from_min_max(img_rect.min, Pos2::new(img_rect.max.x, sel.min.y)), 0.0, mask);
+                            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(img_rect.min.x, sel.max.y), img_rect.max), 0.0, mask);
+                            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(img_rect.min.x, sel.min.y), Pos2::new(sel.min.x, sel.max.y)), 0.0, mask);
+                            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(sel.max.x, sel.min.y), Pos2::new(img_rect.max.x, sel.max.y)), 0.0, mask);
+
+                            // Rule-of-thirds grid
+                            let grid_stroke = Stroke::new(0.8_f32, Color32::from_white_alpha(75));
+                            for k in [1.0 / 3.0, 2.0 / 3.0] {
+                                let gx = sel.left() + sel.width() * k;
+                                let gy = sel.top() + sel.height() * k;
+                                ui.painter().line_segment([Pos2::new(gx, sel.top()), Pos2::new(gx, sel.bottom())], grid_stroke);
+                                ui.painter().line_segment([Pos2::new(sel.left(), gy), Pos2::new(sel.right(), gy)], grid_stroke);
+                            }
+
+                            ui.painter().rect_stroke(sel, 0.0, Stroke::new(1.8_f32, Color32::from_rgb(56, 189, 248)), egui::StrokeKind::Middle);
+
+                            // 8 resize handles
+                            let pts = [
+                                sel.left_top(), sel.center_top(), sel.right_top(),
+                                sel.left_center(), sel.right_center(),
+                                sel.left_bottom(), sel.center_bottom(), sel.right_bottom(),
+                            ];
+                            for hp in pts {
+                                ui.painter().rect(
+                                    Rect::from_center_size(hp, Vec2::splat(8.0)),
+                                    1.5,
+                                    Color32::WHITE,
+                                    Stroke::new(1.0_f32, Color32::from_rgb(15, 23, 42)),
+                                    egui::StrokeKind::Middle,
+                                );
+                            }
+
+                            let wpx = (sel.width() / self.zoom).round() as i32;
+                            let hpx = (sel.height() / self.zoom).round() as i32;
+                            ui.painter().text(
+                                Pos2::new(sel.left() + 4.0, (sel.top() - 20.0).max(10.0)),
+                                egui::Align2::LEFT_TOP,
+                                format!("{} x {}  ·  Enter  ·  Esc", wpx, hpx),
+                                egui::FontId::proportional(12.0),
+                                Color32::WHITE,
+                            );
+                        }
                     }
                 }
 
@@ -670,23 +796,83 @@ impl eframe::App for LumiereNativeApp {
 
                 // Free drag / crop / minimap / click-empty-to-close
                 let stage_resp = ui.interact(right_stage, ui.id().with("stage"), Sense::click_and_drag());
+                if !self.crop_mode && self.compare_active && stage_resp.hovered() && !in_bottom {
+                    ctx.set_cursor_icon(if stage_resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                }
                 if stage_resp.drag_started() {
                     if let Some(p) = pointer_pos {
-                        if self.crop_mode && img_rect.contains(p) {
-                            self.cropping = true;
-                            self.crop_start = p;
-                            self.crop_rect = Rect::from_two_pos(p, p);
+                        if self.crop_mode {
+                            let mode = hit_test_crop_handle(self.crop_rect.intersect(img_rect), p);
+                            if mode == CropDrag::New && img_rect.contains(p) {
+                                self.crop_drag = CropDrag::New;
+                                self.crop_start = p;
+                                self.crop_rect = Rect::from_two_pos(p, p);
+                            } else if mode != CropDrag::New {
+                                self.crop_drag = mode;
+                                self.crop_start = p;
+                                self.crop_orig_rect = self.crop_rect.intersect(img_rect);
+                            }
                         } else if self.mini_rect.is_positive() && self.mini_rect.contains(p) {
                             self.dragging_minimap = true;
-                        } else if img_rect.contains(p) {
+                        } else if img_rect.contains(p) || self.compare_active {
                             self.dragging_photo = true;
                         }
                     }
                 }
                 if stage_resp.dragged() {
-                    if self.cropping {
+                    if self.crop_drag != CropDrag::None {
                         if let Some(p) = pointer_pos {
-                            self.crop_rect = Rect::from_two_pos(self.crop_start, p);
+                            let cp = Pos2::new(p.x.clamp(img_rect.left(), img_rect.right()), p.y.clamp(img_rect.top(), img_rect.bottom()));
+                            let delta = p - self.crop_start;
+                            let mut r = self.crop_orig_rect;
+                            let min_sz = 8.0;
+                            match self.crop_drag {
+                                CropDrag::New => {
+                                    self.crop_rect = Rect::from_two_pos(self.crop_start, cp);
+                                }
+                                CropDrag::Move => {
+                                    let dx = delta.x.clamp(img_rect.left() - r.left(), img_rect.right() - r.right());
+                                    let dy = delta.y.clamp(img_rect.top() - r.top(), img_rect.bottom() - r.bottom());
+                                    self.crop_rect = r.translate(Vec2::new(dx, dy));
+                                }
+                                CropDrag::Left => {
+                                    r.min.x = (r.min.x + delta.x).clamp(img_rect.left(), r.max.x - min_sz);
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::Right => {
+                                    r.max.x = (r.max.x + delta.x).clamp(r.min.x + min_sz, img_rect.right());
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::Top => {
+                                    r.min.y = (r.min.y + delta.y).clamp(img_rect.top(), r.max.y - min_sz);
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::Bottom => {
+                                    r.max.y = (r.max.y + delta.y).clamp(r.min.y + min_sz, img_rect.bottom());
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::TopLeft => {
+                                    r.min.x = (r.min.x + delta.x).clamp(img_rect.left(), r.max.x - min_sz);
+                                    r.min.y = (r.min.y + delta.y).clamp(img_rect.top(), r.max.y - min_sz);
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::TopRight => {
+                                    r.max.x = (r.max.x + delta.x).clamp(r.min.x + min_sz, img_rect.right());
+                                    r.min.y = (r.min.y + delta.y).clamp(img_rect.top(), r.max.y - min_sz);
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::BottomLeft => {
+                                    r.min.x = (r.min.x + delta.x).clamp(img_rect.left(), r.max.x - min_sz);
+                                    r.max.y = (r.max.y + delta.y).clamp(r.min.y + min_sz, img_rect.bottom());
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::BottomRight => {
+                                    r.max.x = (r.max.x + delta.x).clamp(r.min.x + min_sz, img_rect.right());
+                                    r.max.y = (r.max.y + delta.y).clamp(r.min.y + min_sz, img_rect.bottom());
+                                    self.crop_rect = r;
+                                }
+                                CropDrag::None => {}
+                            }
                         }
                     } else if self.dragging_minimap {
                         if let Some(p) = pointer_pos {
@@ -694,11 +880,15 @@ impl eframe::App for LumiereNativeApp {
                             self.pan = -rel * self.zoom;
                         }
                     } else if self.dragging_photo {
-                        self.pan += stage_resp.drag_delta();
+                        let delta = stage_resp.drag_delta();
+                        self.pan += delta;
+                        if self.compare_active && shift_held {
+                            self.compare_pan += delta;
+                        }
                     }
                 }
                 if stage_resp.drag_stopped() {
-                    self.cropping = false;
+                    self.crop_drag = CropDrag::None;
                     self.dragging_photo = false;
                     self.dragging_minimap = false;
                 }
@@ -809,6 +999,8 @@ impl eframe::App for LumiereNativeApp {
                                                 self.compare_tex = Some(t);
                                                 self.compare_size = self.current_size;
                                                 self.compare_active = true;
+                                                self.compare_pan = Vec2::ZERO;
+                                                self.compare_zoom = 1.0;
                                             }
                                         } else {
                                             self.compare_active = false;
@@ -889,18 +1081,18 @@ impl eframe::App for LumiereNativeApp {
                 }
 
                 if self.show_info {
-                    let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 310.0, 64.0), Pos2::new(stage.right() - 16.0, 290.0));
+                    let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 346.0, 64.0), Pos2::new(stage.right() - 16.0, 316.0));
                     draw_superellipse_panel(
                         ui.painter(),
                         info_rect,
-                        3.0,
-                        Color32::from_rgba_unmultiplied(24, 25, 32, 236),
-                        Color32::from_rgba_unmultiplied(16, 17, 22, 242),
-                        Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                        7.0,
+                        Color32::from_rgba_unmultiplied(24, 25, 32, 238),
+                        Color32::from_rgba_unmultiplied(16, 17, 22, 244),
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
                         64,
                     );
                     let mut toast_msg: Option<String> = None;
-                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(14.0)), |ui| {
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(18.0)), |ui| {
                         ui.label(egui::RichText::new(tr.image_info).strong().size(13.5).color(Color32::WHITE));
                         ui.add_space(6.0);
                         if let Some(p) = self.files.get(self.index) {
@@ -928,7 +1120,8 @@ impl eframe::App for LumiereNativeApp {
                             }
                         });
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                             if ui.button(tr.set_default_btn).clicked() {
                                 toast_msg = Some(match platform::set_as_default_viewer() {
                                     Ok(m) | Err(m) => m,
