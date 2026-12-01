@@ -163,6 +163,7 @@ pub struct Strings {
     pub eyedropper: &'static str,
     pub print_btn: &'static str,
     pub copy_btn: &'static str,
+    pub disable_fav_banner: &'static str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -210,6 +211,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "Eyedropper (P)",
             print_btn: "Print (Ctrl+P)",
             copy_btn: "Copy (Ctrl+C)",
+            disable_fav_banner: "Starred filter active  ·  Disable?",
         },
         Lang::Ru => Strings {
             zoom_out: "Уменьшить (-)",
@@ -254,6 +256,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "Пипетка (P)",
             print_btn: "Печать (Ctrl+P)",
             copy_btn: "Копировать (Ctrl+C)",
+            disable_fav_banner: "Режим только избранного  ·  Отключить?",
         },
         Lang::Zh => Strings {
             zoom_out: "缩小 (-)",
@@ -298,6 +301,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "取色器 (P)",
             print_btn: "打印 (Ctrl+P)",
             copy_btn: "复制 (Ctrl+C)",
+            disable_fav_banner: "仅看星标模式  ·  关闭？",
         },
         Lang::Es => Strings {
             zoom_out: "Alejar (-)",
@@ -342,6 +346,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "Cuentagotas (P)",
             print_btn: "Imprimir (Ctrl+P)",
             copy_btn: "Copiar (Ctrl+C)",
+            disable_fav_banner: "Solo favoritos activo  ·  Desactivar?",
         },
         Lang::De => Strings {
             zoom_out: "Verkleinern (-)",
@@ -386,6 +391,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "Pipette (P)",
             print_btn: "Drucken (Ctrl+P)",
             copy_btn: "Kopieren (Ctrl+C)",
+            disable_fav_banner: "Favoritenfilter aktiv  ·  Deaktivieren?",
         },
         Lang::Ja => Strings {
             zoom_out: "縮小 (-)",
@@ -430,6 +436,7 @@ pub fn strings(lang: Lang) -> Strings {
             eyedropper: "スポイト (P)",
             print_btn: "印刷 (Ctrl+P)",
             copy_btn: "コピー (Ctrl+C)",
+            disable_fav_banner: "お気に入りのみ表示中  ·  解除？",
         },
     }
 }
