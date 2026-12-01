@@ -1612,6 +1612,7 @@ dependencies = [
  "eframe",
  "image",
  "kamadak-exif",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",

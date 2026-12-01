@@ -1736,8 +1736,23 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_transparent(true)
-        .with_decorations(false)
-        .with_maximized(true);
+        .with_decorations(false);
+
+    #[cfg(windows)]
+    {
+        if let Some((x, y, w, h)) = platform::active_work_area() {
+            viewport = viewport
+                .with_position(Pos2::new(x, y))
+                .with_inner_size(Vec2::new(w, h));
+        } else {
+            viewport = viewport.with_maximized(true);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        viewport = viewport.with_maximized(true);
+    }
+
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
@@ -1750,8 +1765,27 @@ fn main() -> eframe::Result<()> {
         "Lumiere Viewer",
         opts,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            {
+                use raw_window_handle::HasWindowHandle;
+                if let Ok(handle) = cc.window_handle() {
+                    if let raw_window_handle::RawWindowHandle::Win32(h) = handle.as_raw() {
+                        platform::set_dark_window_brush(h.hwnd.get());
+                    }
+                }
+            }
             install_system_font(&cc.egui_ctx);
             let mut app = LumiereNativeApp::new(initial, screenshot_out);
+            if let Some(p) = app.files.get(app.index).cloned() {
+                if app.current_raw.is_none() {
+                    if let Ok(img) = loader::decode_image(&p) {
+                        app.loader.insert_cache(p, img.clone());
+                        app.current_size = img.size;
+                        app.current_raw = Some(img);
+                        app.rebuild_adjusted_texture(&cc.egui_ctx);
+                    }
+                }
+            }
             if screenshot_info {
                 app.show_info = true;
             }

@@ -342,3 +342,44 @@ fn create_windows_shortcut(exe: &Path) {
         .creation_flags(CREATE_NO_WINDOW)
         .status();
 }
+
+#[cfg(target_os = "windows")]
+pub fn active_work_area() -> Option<(f32, f32, f32, f32)> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        let _ = GetCursorPos(&mut pt);
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_null() {
+            return None;
+        }
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi) == 0 {
+            return None;
+        }
+        let RECT { left, top, right, bottom } = mi.rcWork;
+        let w = (right - left).max(320) as f32;
+        let h = (bottom - top).max(240) as f32;
+        Some((left as f32, top as f32, w, h))
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_dark_window_brush(hwnd_raw: isize) {
+    use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetClassLongPtrW, GCLP_HBRBACKGROUND};
+
+    if hwnd_raw == 0 {
+        return;
+    }
+    unsafe {
+        let brush = GetStockObject(BLACK_BRUSH as i32);
+        SetClassLongPtrW(hwnd_raw as *mut _, GCLP_HBRBACKGROUND, brush as isize);
+    }
+}
