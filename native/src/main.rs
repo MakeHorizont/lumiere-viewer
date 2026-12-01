@@ -67,13 +67,41 @@ fn crop_cursor_for_drag(drag: CropDrag, grabbing: bool) -> egui::CursorIcon {
     }
 }
 
+fn adjust_color_image(raw: &egui::ColorImage, exposure: f32, contrast: f32) -> egui::ColorImage {
+    if exposure.abs() < 0.001 && (contrast - 1.0).abs() < 0.001 {
+        return raw.clone();
+    }
+    let exp_mul = 2.0_f32.powf(exposure);
+    let mut pixels = Vec::with_capacity(raw.pixels.len());
+    for c in &raw.pixels {
+        let [r, g, b, a] = c.to_array();
+        let adj = |v: u8| -> u8 {
+            let f = (v as f32 / 255.0) * exp_mul;
+            let fc = (f - 0.5) * contrast + 0.5;
+            (fc.clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        pixels.push(Color32::from_rgba_unmultiplied(adj(r), adj(g), adj(b), a));
+    }
+    egui::ColorImage {
+        size: raw.size,
+        pixels,
+    }
+}
+
 struct LumiereNativeApp {
+    all_files: Vec<PathBuf>,
     files: Vec<PathBuf>,
+    starred_only: bool,
     index: usize,
     loader: AsyncLoader,
     store: FolderStateStore,
+    current_raw: Option<egui::ColorImage>,
     current_tex: Option<TextureHandle>,
     current_size: [usize; 2],
+    current_exif: loader::ExifInfo,
+    exposure: f32,
+    contrast: f32,
+    eyedropper_mode: bool,
     compare_tex: Option<TextureHandle>,
     compare_size: [usize; 2],
     compare_active: bool,
@@ -112,12 +140,19 @@ struct LumiereNativeApp {
 impl LumiereNativeApp {
     fn new(initial: Option<PathBuf>, screenshot_out: Option<PathBuf>) -> Self {
         let mut app = Self {
+            all_files: Vec::new(),
             files: Vec::new(),
+            starred_only: false,
             index: 0,
             loader: AsyncLoader::new(256 * 1024 * 1024),
             store: FolderStateStore::new(),
+            current_raw: None,
             current_tex: None,
             current_size: [0, 0],
+            current_exif: loader::ExifInfo::default(),
+            exposure: 0.0,
+            contrast: 1.0,
+            eyedropper_mode: false,
             compare_tex: None,
             compare_size: [0, 0],
             compare_active: false,
@@ -169,10 +204,13 @@ impl LumiereNativeApp {
 
     fn open_path(&mut self, path: &Path) {
         let (files, idx) = scan_folder(path);
+        self.all_files = files.clone();
+        self.starred_only = false;
         self.files = files;
         self.thumb_texs.clear();
         if self.files.is_empty() {
             self.index = 0;
+            self.current_raw = None;
             self.current_tex = None;
             self.error_msg = Some("No supported images found".to_string());
             return;
@@ -187,6 +225,10 @@ impl LumiereNativeApp {
         self.index = idx % self.files.len();
         let path = self.files[self.index].clone();
         self.state = self.store.get(&path);
+        self.current_exif = loader::read_exif(&path);
+        self.exposure = 0.0;
+        self.contrast = 1.0;
+        self.eyedropper_mode = false;
         self.fit_mode = true;
         self.pan = Vec2::ZERO;
         self.crop_mode = false;
@@ -196,9 +238,11 @@ impl LumiereNativeApp {
 
         if let Some(img) = self.loader.get_cached(&path) {
             self.current_size = img.size;
+            self.current_raw = Some(img);
             self.current_tex = None;
         } else {
             self.current_size = [0, 0];
+            self.current_raw = None;
             self.current_tex = None;
             self.loader.request(path, false);
         }
@@ -211,6 +255,82 @@ impl LumiereNativeApp {
                     self.loader.request(np.clone(), false);
                 }
             }
+        }
+    }
+
+    fn rebuild_adjusted_texture(&mut self, ctx: &egui::Context) {
+        if let Some(raw) = &self.current_raw {
+            let adj = adjust_color_image(raw, self.exposure, self.contrast);
+            self.current_tex = Some(ctx.load_texture("current_photo", adj, TextureOptions::LINEAR));
+        }
+    }
+
+    fn rebuild_file_filter(&mut self, keep: Option<PathBuf>) {
+        if self.starred_only {
+            self.files = self
+                .all_files
+                .iter()
+                .filter(|p| self.store.get(p).starred)
+                .cloned()
+                .collect();
+        } else {
+            self.files = self.all_files.clone();
+        }
+        if self.files.is_empty() {
+            self.index = 0;
+            self.current_raw = None;
+            self.current_tex = None;
+            self.current_size = [0, 0];
+            return;
+        }
+        let next_idx = keep
+            .and_then(|kp| self.files.iter().position(|p| p == &kp))
+            .unwrap_or(0);
+        self.go_to(next_idx);
+    }
+
+    fn export_starred_to_folder(&mut self) {
+        let starred: Vec<PathBuf> = self
+            .all_files
+            .iter()
+            .filter(|p| self.store.get(p).starred)
+            .cloned()
+            .collect();
+        if starred.is_empty() {
+            self.show_toast("No starred images");
+            return;
+        }
+        if let Some(dest) = rfd::FileDialog::new().pick_folder() {
+            let mut ok_count = 0usize;
+            for src in &starred {
+                if let Some(name) = src.file_name() {
+                    if std::fs::copy(src, dest.join(name)).is_ok() {
+                        ok_count += 1;
+                    }
+                }
+            }
+            self.show_toast(format!("Exported {} / {} starred", ok_count, starred.len()));
+        }
+    }
+
+    fn copy_current_to_clipboard(&mut self) {
+        let Some(raw) = &self.current_raw else {
+            return;
+        };
+        let adj = adjust_color_image(raw, self.exposure, self.contrast);
+        let bytes = adj.as_raw();
+        let Ok(mut cb) = arboard::Clipboard::new() else {
+            self.show_toast("Clipboard unavailable");
+            return;
+        };
+        let img_data = arboard::ImageData {
+            width: adj.size[0],
+            height: adj.size[1],
+            bytes: std::borrow::Cow::Borrowed(bytes),
+        };
+        match cb.set_image(img_data) {
+            Ok(_) => self.show_toast("Copied image to clipboard"),
+            Err(e) => self.show_toast(format!("Copy error: {}", e)),
         }
     }
 
@@ -312,6 +432,7 @@ impl LumiereNativeApp {
             return;
         }
         self.files.remove(self.index);
+        self.all_files.retain(|p| p != &target);
         self.loader.invalidate(&target);
         self.thumb_texs.remove(&target);
         self.show_toast(format!(
@@ -344,11 +465,8 @@ impl LumiereNativeApp {
                         self.loader.insert_cache(msg.path.clone(), img.clone());
                         if is_cur {
                             self.current_size = img.size;
-                            self.current_tex = Some(ctx.load_texture(
-                                "current_photo",
-                                img,
-                                TextureOptions::LINEAR,
-                            ));
+                            self.current_raw = Some(img);
+                            self.rebuild_adjusted_texture(ctx);
                             self.error_msg = None;
                         }
                     }
@@ -372,6 +490,8 @@ impl LumiereNativeApp {
     fn handle_keys(&mut self, ctx: &egui::Context, img_rect: Rect) {
         let mut open_picker = false;
         let mut do_crop = false;
+        let mut do_copy = false;
+        let mut do_print = false;
         ctx.input(|i| {
             for ev in &i.events {
                 if let egui::Event::Key {
@@ -383,7 +503,9 @@ impl LumiereNativeApp {
                 {
                     match key {
                         egui::Key::Escape => {
-                            if self.crop_mode {
+                            if self.eyedropper_mode {
+                                self.eyedropper_mode = false;
+                            } else if self.crop_mode {
                                 self.crop_mode = false;
                                 self.crop_rect = Rect::NOTHING;
                             } else if self.compare_active {
@@ -434,7 +556,7 @@ impl LumiereNativeApp {
                                 self.store.set(p, self.state.clone());
                             }
                         }
-                        egui::Key::C => {
+                        egui::Key::C if !modifiers.ctrl => {
                             if !self.compare_active {
                                 if let Some(tex) = self.current_tex.clone() {
                                     self.compare_tex = Some(tex);
@@ -475,6 +597,18 @@ impl LumiereNativeApp {
                         egui::Key::O if modifiers.ctrl => {
                             open_picker = true;
                         }
+                        egui::Key::C if modifiers.ctrl => {
+                            do_copy = true;
+                        }
+                        egui::Key::P if modifiers.ctrl => {
+                            do_print = true;
+                        }
+                        egui::Key::P if !modifiers.ctrl => {
+                            self.eyedropper_mode = !self.eyedropper_mode;
+                            if self.eyedropper_mode {
+                                self.crop_mode = false;
+                            }
+                        }
                         egui::Key::E if modifiers.ctrl => {
                             if let Some(p) = self.files.get(self.index) {
                                 platform::reveal_in_file_manager(p);
@@ -504,6 +638,16 @@ impl LumiereNativeApp {
         });
         if do_crop {
             self.apply_crop(img_rect);
+        }
+        if do_copy {
+            self.copy_current_to_clipboard();
+        }
+        if do_print {
+            if let Some(p) = self.files.get(self.index).cloned() {
+                if let Err(e) = platform::print_image(&p) {
+                    self.show_toast(format!("Print error: {}", e));
+                }
+            }
         }
         if open_picker {
             if let Some(p) = rfd::FileDialog::new().pick_file() {
@@ -540,6 +684,9 @@ impl eframe::App for LumiereNativeApp {
         }
 
         self.poll_loader(ctx);
+        if self.current_raw.is_some() && self.current_tex.is_none() {
+            self.rebuild_adjusted_texture(ctx);
+        }
         if self.atlas.is_none() {
             self.atlas = Some(HudAtlas::build(ctx, 614, 52));
         }
@@ -596,7 +743,7 @@ impl eframe::App for LumiereNativeApp {
                             }
                             let eff = fit_scale * self.compare_zoom;
                             let crect = Rect::from_center_size(left.center() + self.compare_pan, Vec2::new(cw * eff, ch * eff));
-                            ui.painter().image(ctex.id(), crect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                            ui.painter().with_clip_rect(left).image(ctex.id(), crect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 
                             let left_resp = ui.interact(left, ui.id().with("compare_left"), Sense::drag());
                             if left_resp.hovered() && !in_bottom {
@@ -613,7 +760,7 @@ impl eframe::App for LumiereNativeApp {
                     }
                     ui.painter().line_segment(
                         [Pos2::new(stage.min.x + half, stage.min.y), Pos2::new(stage.min.x + half, stage.max.y)],
-                        Stroke::new(1.5, Color32::from_white_alpha(55)),
+                        Stroke::new(1.5_f32, Color32::from_white_alpha(55)),
                     );
                     Rect::from_min_max(Pos2::new(stage.min.x + half + 2.0, stage.min.y), stage.max)
                 } else {
@@ -640,7 +787,8 @@ impl eframe::App for LumiereNativeApp {
                 cur_img_rect = img_rect;
 
                 if let Some(tex) = &self.current_tex {
-                    ui.painter().rect_filled(img_rect.translate(Vec2::new(4.0, 6.0)), 0.0, Color32::from_black_alpha(110));
+                    let photo_painter = ui.painter().with_clip_rect(right_stage);
+                    photo_painter.rect_filled(img_rect.translate(Vec2::new(4.0, 6.0)), 0.0, Color32::from_black_alpha(110));
                     let uv = if self.state.flip_h {
                         Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
                     } else {
@@ -655,7 +803,7 @@ impl eframe::App for LumiereNativeApp {
                             v.pos = c + rot * (v.pos - c);
                         }
                     }
-                    ui.painter().add(mesh);
+                    photo_painter.add(mesh);
                 } else if let Some(err) = &self.error_msg {
                     ui.painter().text(right_stage.center(), egui::Align2::CENTER_CENTER, err, egui::FontId::proportional(15.0), Color32::LIGHT_GRAY);
                 } else if self.files.is_empty() {
@@ -794,10 +942,44 @@ impl eframe::App for LumiereNativeApp {
                     self.mini_rect = Rect::NOTHING;
                 }
 
-                // Free drag / crop / minimap / click-empty-to-close
-                let stage_resp = ui.interact(right_stage, ui.id().with("stage"), Sense::click_and_drag());
-                if !self.crop_mode && self.compare_active && stage_resp.hovered() && !in_bottom {
-                    ctx.set_cursor_icon(if stage_resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                // Free drag / crop / minimap / eyedropper / click-empty-to-close
+                let interact_stage = if self.show_info {
+                    Rect::from_min_max(right_stage.min, Pos2::new((right_stage.right() - 360.0).max(right_stage.left() + 40.0), right_stage.max.y))
+                } else {
+                    right_stage
+                };
+                let stage_resp = ui.interact(interact_stage, ui.id().with("stage"), Sense::click_and_drag());
+                if !self.crop_mode && !in_bottom {
+                    if self.eyedropper_mode && pointer_pos.map(|p| img_rect.contains(p)).unwrap_or(false) {
+                        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                    } else if self.dragging_photo {
+                        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    } else if pointer_pos.map(|p| img_rect.contains(p) && interact_stage.contains(p)).unwrap_or(false) {
+                        ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                }
+                if self.eyedropper_mode && !in_bottom {
+                    if let (Some(p), Some(raw)) = (pointer_pos, &self.current_raw) {
+                        if img_rect.contains(p) && interact_stage.contains(p) {
+                            let u = ((p.x - img_rect.left()) / img_rect.width()).clamp(0.0, 0.9999);
+                            let v = ((p.y - img_rect.top()) / img_rect.height()).clamp(0.0, 0.9999);
+                            let px = (u * raw.size[0] as f32) as usize;
+                            let py = (v * raw.size[1] as f32) as usize;
+                            let idx = py.saturating_mul(raw.size[0]).saturating_add(px).min(raw.pixels.len().saturating_sub(1));
+                            let [r, g, b, _] = raw.pixels[idx].to_array();
+                            let hex = format!("#{:02X}{:02X}{:02X}", r, g, b);
+                            let badge = Rect::from_min_size(p + Vec2::new(14.0, 14.0), Vec2::new(96.0, 24.0));
+                            ui.painter().rect(badge, 6.0, Color32::from_rgba_unmultiplied(20, 22, 28, 235), Stroke::new(1.0_f32, Color32::from_white_alpha(60)), egui::StrokeKind::Middle);
+                            ui.painter().rect_filled(Rect::from_min_size(badge.min + Vec2::new(5.0, 5.0), Vec2::splat(14.0)), 3.0, Color32::from_rgb(r, g, b));
+                            ui.painter().text(badge.min + Vec2::new(24.0, 12.0), egui::Align2::LEFT_CENTER, &hex, egui::FontId::monospace(11.0), Color32::WHITE);
+                            if stage_resp.clicked() {
+                                if let Ok(mut cb) = arboard::Clipboard::new() {
+                                    let _ = cb.set_text(hex.clone());
+                                }
+                                self.show_toast(format!("Copied {} ({}, {}, {})", hex, r, g, b));
+                            }
+                        }
+                    }
                 }
                 if stage_resp.drag_started() {
                     if let Some(p) = pointer_pos {
@@ -892,7 +1074,7 @@ impl eframe::App for LumiereNativeApp {
                     self.dragging_photo = false;
                     self.dragging_minimap = false;
                 }
-                if stage_resp.clicked() && !self.crop_mode {
+                if stage_resp.clicked() && !self.crop_mode && !self.eyedropper_mode {
                     if let Some(p) = pointer_pos {
                         if !img_rect.contains(p) && !self.mini_rect.contains(p) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -911,7 +1093,8 @@ impl eframe::App for LumiereNativeApp {
                 let tr = i18n::strings(self.lang);
                 if self.hud_alpha > 0.02 {
                     let mut atlas = self.atlas.take().expect("atlas initialized");
-                    let close_rect = Rect::from_min_size(Pos2::new(stage.right() - 46.0, 16.0), Vec2::splat(30.0));
+                    let close_x = if self.show_info { stage.right() - 360.0 - 46.0 } else { stage.right() - 46.0 };
+                    let close_rect = Rect::from_min_size(Pos2::new(close_x, 16.0), Vec2::splat(30.0));
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(close_rect), |ui| {
                         if picasa_button(ui, &mut atlas, IconKind::Close, Vec2::splat(30.0), tr.close, self.hud_alpha).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1081,59 +1264,160 @@ impl eframe::App for LumiereNativeApp {
                 }
 
                 if self.show_info {
-                    let info_rect = Rect::from_min_max(Pos2::new(stage.right() - 346.0, 64.0), Pos2::new(stage.right() - 16.0, 316.0));
-                    draw_superellipse_panel(
-                        ui.painter(),
-                        info_rect,
-                        7.0,
-                        Color32::from_rgba_unmultiplied(24, 25, 32, 238),
-                        Color32::from_rgba_unmultiplied(16, 17, 22, 244),
-                        Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
-                        64,
+                    let info_rect = Rect::from_min_max(Pos2::new((stage.right() - 360.0).max(stage.left()), stage.top()), stage.max);
+                    ui.painter().rect_filled(info_rect, 12.0, Color32::from_rgba_unmultiplied(18, 18, 22, 232));
+                    ui.painter().line_segment(
+                        [info_rect.left_top(), info_rect.left_bottom()],
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
                     );
                     let mut toast_msg: Option<String> = None;
-                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink(18.0)), |ui| {
-                        ui.label(egui::RichText::new(tr.image_info).strong().size(13.5).color(Color32::WHITE));
-                        ui.add_space(6.0);
-                        if let Some(p) = self.files.get(self.index) {
-                            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                            let sz = std::fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0);
-                            ui.label(egui::RichText::new(format!("{}: {}", tr.file_label, name)).size(12.0).color(Color32::LIGHT_GRAY));
-                            ui.label(egui::RichText::new(format!("{}: {} x {}", tr.dimensions_label, self.current_size[0], self.current_size[1])).size(12.0).color(Color32::LIGHT_GRAY));
-                            ui.label(egui::RichText::new(format!("{}: {} KB", tr.size_label, sz)).size(12.0).color(Color32::LIGHT_GRAY));
-                            ui.add_space(8.0);
-                        }
-                        ui.label(egui::RichText::new(tr.language_label).size(11.5).color(Color32::GRAY));
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                            for &l in &i18n::Lang::ALL {
-                                let selected = self.lang == l;
-                                let btn = egui::Button::new(
-                                    egui::RichText::new(l.label()).size(11.0).color(if selected { Color32::BLACK } else { Color32::WHITE }),
-                                )
-                                .fill(if selected { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgba_unmultiplied(45, 48, 58, 220) })
-                                .corner_radius(6.0);
-                                if ui.add(btn).clicked() {
-                                    self.lang = l;
-                                    i18n::save_lang(l);
-                                }
-                            }
-                        });
+                    let mut adj_changed = false;
+                    let mut filter_toggled = false;
+                    let mut do_export = false;
+                    let mut do_copy_btn = false;
+                    let mut do_print_btn = false;
+                    let starred_cnt = self.all_files.iter().filter(|p| self.store.get(p).starred).count();
+                    let cur_path_opt = self.files.get(self.index).cloned();
+
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect.shrink2(Vec2::new(16.0, 14.0))), |ui| {
+                        ui.label(egui::RichText::new(tr.image_info).strong().size(14.0).color(Color32::WHITE));
                         ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                            if ui.button(tr.set_default_btn).clicked() {
-                                toast_msg = Some(match platform::set_as_default_viewer() {
-                                    Ok(m) | Err(m) => m,
+                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            if let Some(p) = &cur_path_opt {
+                                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                let sz_bytes = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                                let sz_str = if sz_bytes >= 1024 * 1024 {
+                                    format!("{:.2} MB", sz_bytes as f64 / (1024.0 * 1024.0))
+                                } else {
+                                    format!("{} KB", sz_bytes / 1024)
+                                };
+                                egui::Grid::new("exif_info_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                                    let mut row = |k: &str, v: &str| {
+                                        ui.label(egui::RichText::new(k).size(12.0).color(Color32::from_rgb(156, 163, 175)));
+                                        ui.label(egui::RichText::new(v).size(12.0).color(Color32::from_rgb(228, 228, 231)));
+                                        ui.end_row();
+                                    };
+                                    row(tr.file_label, name);
+                                    row(tr.dimensions_label, &format!("{} x {}", self.current_size[0], self.current_size[1]));
+                                    row(tr.size_label, &sz_str);
+                                    if let Some(v) = &self.current_exif.camera { row(tr.camera_label, v); }
+                                    if let Some(v) = &self.current_exif.lens { row(tr.lens_label, v); }
+                                    if let Some(v) = &self.current_exif.exposure { row(tr.exposure_label, v); }
+                                    if let Some(v) = &self.current_exif.aperture { row(tr.aperture_label, v); }
+                                    if let Some(v) = &self.current_exif.iso { row(tr.iso_label, v); }
+                                    if let Some(v) = &self.current_exif.focal { row(tr.focal_label, v); }
+                                    if let Some(v) = &self.current_exif.date { row(tr.date_label, v); }
                                 });
+                                ui.add_space(12.0);
+                                ui.separator();
+                                ui.add_space(8.0);
                             }
-                            if ui.button(tr.install_btn).clicked() {
-                                toast_msg = Some(match platform::install_self() {
-                                    Ok(m) | Err(m) => m,
-                                });
+
+                            // Favorites filter & 1-click export
+                            ui.label(egui::RichText::new(tr.favorites_label).strong().size(12.5).color(Color32::WHITE));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                let lbl = format!("{} ({})", tr.starred_only, starred_cnt);
+                                if ui.checkbox(&mut self.starred_only, lbl).changed() {
+                                    filter_toggled = true;
+                                }
+                                if ui.button(tr.export_starred).clicked() {
+                                    do_export = true;
+                                }
+                            });
+
+                            ui.add_space(10.0);
+                            ui.separator();
+                            ui.add_space(8.0);
+
+                            // Quick photo tools (Exposure, Contrast, Eyedropper, Copy, Print)
+                            ui.label(egui::RichText::new(tr.tools_label).strong().size(12.5).color(Color32::WHITE));
+                            ui.add_space(4.0);
+                            if ui.add(egui::Slider::new(&mut self.exposure, -1.5..=1.5).text(tr.exposure_adj)).changed() {
+                                adj_changed = true;
                             }
+                            if ui.add(egui::Slider::new(&mut self.contrast, 0.5..=2.0).text(tr.contrast_adj)).changed() {
+                                adj_changed = true;
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                if ui.button(tr.reset_adj).clicked() {
+                                    self.exposure = 0.0;
+                                    self.contrast = 1.0;
+                                    adj_changed = true;
+                                }
+                                if ui.selectable_label(self.eyedropper_mode, tr.eyedropper).clicked() {
+                                    self.eyedropper_mode = !self.eyedropper_mode;
+                                    if self.eyedropper_mode { self.crop_mode = false; }
+                                }
+                                if ui.button(tr.copy_btn).clicked() {
+                                    do_copy_btn = true;
+                                }
+                                if ui.button(tr.print_btn).clicked() {
+                                    do_print_btn = true;
+                                }
+                            });
+
+                            ui.add_space(10.0);
+                            ui.separator();
+                            ui.add_space(8.0);
+
+                            // Language & OS integration
+                            ui.label(egui::RichText::new(tr.language_label).size(11.5).color(Color32::GRAY));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                for &l in &i18n::Lang::ALL {
+                                    let selected = self.lang == l;
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(l.label()).size(11.0).color(if selected { Color32::BLACK } else { Color32::WHITE }),
+                                    )
+                                    .fill(if selected { Color32::from_rgb(226, 232, 240) } else { Color32::from_rgba_unmultiplied(45, 48, 58, 220) })
+                                    .corner_radius(6.0);
+                                    if ui.add(btn).clicked() {
+                                        self.lang = l;
+                                        i18n::save_lang(l);
+                                    }
+                                }
+                            });
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                if ui.button(tr.set_default_btn).clicked() {
+                                    toast_msg = Some(match platform::set_as_default_viewer() {
+                                        Ok(m) | Err(m) => m,
+                                    });
+                                }
+                                if ui.button(tr.install_btn).clicked() {
+                                    toast_msg = Some(match platform::install_self() {
+                                        Ok(m) | Err(m) => m,
+                                    });
+                                }
+                            });
                         });
                     });
+
+                    if adj_changed {
+                        self.rebuild_adjusted_texture(ctx);
+                    }
+                    if filter_toggled {
+                        self.rebuild_file_filter(cur_path_opt);
+                    }
+                    if do_export {
+                        self.export_starred_to_folder();
+                    }
+                    if do_copy_btn {
+                        self.copy_current_to_clipboard();
+                    }
+                    if do_print_btn {
+                        if let Some(p) = self.files.get(self.index).cloned() {
+                            if let Err(e) = platform::print_image(&p) {
+                                self.show_toast(format!("Print error: {}", e));
+                            }
+                        }
+                    }
                     if let Some(m) = toast_msg {
                         self.show_toast(m);
                     }
@@ -1224,6 +1508,7 @@ fn main() -> eframe::Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut initial: Option<PathBuf> = None;
     let mut screenshot_out: Option<PathBuf> = None;
+    let mut screenshot_info = false;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--register" {
@@ -1262,6 +1547,9 @@ fn main() -> eframe::Result<()> {
                 }
             }
             return Ok(());
+        } else if args[i] == "--screenshot-info" {
+            screenshot_info = true;
+            i += 1;
         } else if args[i] == "--screenshot" && i + 1 < args.len() {
             screenshot_out = Some(PathBuf::from(&args[i + 1]));
             i += 2;
@@ -1294,7 +1582,11 @@ fn main() -> eframe::Result<()> {
         opts,
         Box::new(move |cc| {
             install_system_font(&cc.egui_ctx);
-            Ok(Box::new(LumiereNativeApp::new(initial, screenshot_out)))
+            let mut app = LumiereNativeApp::new(initial, screenshot_out);
+            if screenshot_info {
+                app.show_info = true;
+            }
+            Ok(Box::new(app))
         }),
     )
 }

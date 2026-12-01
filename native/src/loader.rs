@@ -107,10 +107,12 @@ pub fn scan_folder(target: &Path) -> (Vec<PathBuf>, usize) {
 }
 
 pub fn decode_image(path: &Path) -> Result<ColorImage, String> {
+    let orient = read_exif(path).orientation;
     if let Ok(reader) = ImageReader::open(path) {
         if let Ok(reader) = reader.with_guessed_format() {
             if let Ok(dyn_img) = reader.decode() {
-                let rgba = dyn_img.to_rgba8();
+                let oriented = apply_exif_orientation(dyn_img, orient);
+                let rgba = oriented.to_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 return Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()));
             }
@@ -139,6 +141,75 @@ pub fn decode_image(path: &Path) -> Result<ColorImage, String> {
         "Cannot decode {}",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
     ))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExifInfo {
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub exposure: Option<String>,
+    pub aperture: Option<String>,
+    pub iso: Option<String>,
+    pub focal: Option<String>,
+    pub date: Option<String>,
+    pub orientation: u32,
+}
+
+fn clean_exif_str(s: &str) -> Option<String> {
+    let t = s.trim().trim_matches('"').trim();
+    if t.is_empty() { None } else { Some(t.to_string()) }
+}
+
+pub fn read_exif(path: &Path) -> ExifInfo {
+    let mut info = ExifInfo { orientation: 1, ..Default::default() };
+    let Ok(file) = fs::File::open(path) else { return info; };
+    let mut buf = std::io::BufReader::new(file);
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut buf) else { return info; };
+
+    let get_str = |tag: exif::Tag| -> Option<String> {
+        exif.get_field(tag, exif::In::PRIMARY)
+            .and_then(|f| clean_exif_str(&f.display_value().with_unit(&exif).to_string()))
+    };
+
+    if let Some(f) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
+        if let Some(v) = f.value.get_uint(0) {
+            info.orientation = v;
+        }
+    }
+    let make = get_str(exif::Tag::Make);
+    let model = get_str(exif::Tag::Model);
+    info.camera = match (make, model) {
+        (Some(mk), Some(md)) => {
+            if md.to_lowercase().starts_with(&mk.to_lowercase()) {
+                Some(md)
+            } else {
+                Some(format!("{} {}", mk, md))
+            }
+        }
+        (None, Some(md)) => Some(md),
+        (Some(mk), None) => Some(mk),
+        _ => None,
+    };
+    info.lens = get_str(exif::Tag::LensModel);
+    info.exposure = get_str(exif::Tag::ExposureTime);
+    info.aperture = get_str(exif::Tag::FNumber);
+    info.iso = get_str(exif::Tag::PhotographicSensitivity);
+    info.focal = get_str(exif::Tag::FocalLength);
+    info.date = get_str(exif::Tag::DateTimeOriginal).or_else(|| get_str(exif::Tag::DateTime));
+    info
+}
+
+fn apply_exif_orientation(img: image::DynamicImage, orient: u32) -> image::DynamicImage {
+    match orient {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
+    }
 }
 
 pub struct DecodedPayload {

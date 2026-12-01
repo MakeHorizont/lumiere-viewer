@@ -44,6 +44,37 @@ pub fn reveal_in_file_manager(path: &Path) {
     }
 }
 
+pub fn print_image(path: &Path) -> Result<(), String> {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .arg("shimgvw.dll,ImageView_PrintTo")
+            .arg(&abs)
+            .arg("")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-a", "Preview"])
+            .arg(&abs)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("lpr")
+            .arg(&abs)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
 pub fn register_only() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
